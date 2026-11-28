@@ -161,10 +161,20 @@ function buildTradeTypeFilter(acc, atrades) {
   btn.type = 'button';
   btn.className = 'ghost';
   btn.setAttribute('data-filter-btn', '1');
-  btn.textContent = (cur === null)
-    ? (dateFilter ? 'Filter · Date' : 'Filter')
-    : ('Filter · ' + cur.length + (dateFilter ? ' + Date' : ''));
-  btn.setAttribute('aria-label', 'Filter records by type or date');
+  // The label stays "Filter" (a fixed width, so applying a filter never
+  // shifts the header); an active filter fills the pill instead, and the
+  // tooltip / accessible name spell out what is applied.
+  var activeBits = [];
+  if (cur !== null) activeBits.push(cur.length + (cur.length === 1 ? ' type' : ' types'));
+  if (dateFilter) activeBits.push('date');
+  btn.textContent = 'Filter';
+  if (activeBits.length) {
+    btn.className = 'ghost filter-on';
+    btn.title = 'Filtered by ' + activeBits.join(' + ');
+    btn.setAttribute('aria-label', 'Filter records by type or date (active: ' + activeBits.join(' + ') + ')');
+  } else {
+    btn.setAttribute('aria-label', 'Filter records by type or date');
+  }
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   btn.addEventListener('click', function () {
     tradeTypeFilterOpenByAccount[id] = !tradeTypeFilterOpenByAccount[id];

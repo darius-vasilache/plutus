@@ -208,12 +208,8 @@ function setTradeSearchOpen(wrap, open, animate) {
 function buildTradeSearch(acc) {
   var id = (acc && acc.id) || '';
   var query = tradeSearchQueryFor(id);
-  // Desktop keeps a field that still filters open (there is room for it);
-  // phones fold it into a highlighted magnifier once focus has left, since
-  // the open field covers the title and Select there.
-  var open = Object.prototype.hasOwnProperty.call(tradeSearchOpenByAccount, id)
-    ? !!tradeSearchOpenByAccount[id]
-    : (query !== '' && !isMobileView());
+  // A field that still filters stays open: the search shows what it is.
+  var open = !!tradeSearchOpenByAccount[id] || query !== '';
   var wrap = document.createElement('div');
   wrap.className = 'trade-search' + (open ? ' is-open' : '') + (query !== '' ? ' has-query' : '');
   wrap.setAttribute('data-trade-search', id);
@@ -296,15 +292,14 @@ function buildTradeSearch(acc) {
     try { btn.focus({ preventScroll: true }); } catch (e3) { /* ignore */ }
   });
   // An empty field folds back into the magnifier once focus leaves the
-  // search. A field that still filters stays open on desktop; on phones it
-  // folds too (it covers Select there), into a highlighted magnifier.
+  // search; a field that still filters stays open.
   wrap.addEventListener('focusout', function () {
     setTimeout(function () {
       try {
         if (!wrap.isConnected) return;
         if (wrap.contains(document.activeElement)) return;
         if (!wrap.classList.contains('is-open')) return;
-        if (input.value === '' || isMobileView()) setTradeSearchOpen(wrap, false, true);
+        if (input.value === '') setTradeSearchOpen(wrap, false, true);
       } catch (e) { /* ignore */ }
     }, 0);
   });
@@ -332,11 +327,12 @@ function buildTradeSearch(acc) {
   return wrap;
 }
 
-// The open field grows leftwards over the header (title and Select on
-// phones, empty space on desktop) up to a cap, anchored at the magnifier
-// slot so Filter / + Ledger / + Record never move. When the slot has
-// wrapped to the start of a row there is no room on the left: it grows
-// rightwards instead.
+// The open field grows leftwards into the free space of its row, up to a
+// cap and never over a control on that row (Select, the selection count,
+// Action), anchored at the magnifier slot so Filter / + Ledger / + Record
+// never move. On phones the tools have their own row, so the field can use
+// that row's whole left part. With too little room on the left it grows
+// rightwards instead, over the tools.
 function layoutTradeSearch(wrap) {
   if (!wrap || !wrap.getBoundingClientRect) return;
   var head = wrap.parentNode;
@@ -347,8 +343,20 @@ function layoutTradeSearch(wrap) {
   var rem = 16;
   try { rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; } catch (e) { rem = 16; }
   var cap = 20 * rem;
-  var leftRoom = w.right - h.left;
-  var right = leftRoom < 11 * rem;
+  // Left bound: the nearest visible control before the slot on the same
+  // row (plus a gap), else the header's own left edge.
+  var bound = h.left;
+  for (var prev = wrap.previousElementSibling; prev; prev = prev.previousElementSibling) {
+    // Slots kept invisible (the selection count + Action) still count.
+    if (!prev.getBoundingClientRect) continue;
+    var pr = prev.getBoundingClientRect();
+    if (!(pr.width > 0) || !(pr.height > 0)) continue;
+    if (pr.bottom <= w.top || pr.top >= w.bottom) break; // another row: whole row is free
+    bound = pr.right + 0.6 * rem;
+    break;
+  }
+  var leftRoom = w.right - bound;
+  var right = leftRoom < 8 * rem;
   var width = right ? Math.min(h.right - w.left, cap) : Math.min(leftRoom, cap);
   wrap.classList.toggle('opens-right', right);
   wrap.style.setProperty('--trade-search-w', Math.max(w.width, Math.floor(width)) + 'px');

@@ -43,6 +43,9 @@
 }
 .trade-search.has-query:not(.is-open) .trade-search-btn { color: var(--accent-ink); }
 .trade-search.is-open .trade-search-box {
+  /* Above the tools it may cover when it opens rightwards (Filter's wrap
+     is positioned and comes later in the DOM). */
+  z-index: 1;
   width: var(--trade-search-w, 16rem);
   background: var(--bg-soft);
 }

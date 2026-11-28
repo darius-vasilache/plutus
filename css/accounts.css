@@ -30,6 +30,22 @@
 /* Keep Select at its original position; the filter and following
    add controls remain packed against the right edge. */
 #account-detail .section-head .filter-wrap { margin-left: auto; }
+/* Trades header, fixed slots: title, Select, then the selection count +
+   Action (shown while records are selected) packed on the left; the tools
+   (search, Filter, + Ledger, + Record) packed on the right by the search's
+   auto margin. Selecting records only fills the free space between the
+   two groups, so nothing that is already on screen moves. The break is a
+   phone-only row split (css/responsive.css). */
+#account-detail .section-head.trades-head { justify-content: flex-start; }
+#account-detail .section-head.trades-head [data-trade-action-wrap] { margin-left: 0; }
+/* Fixed-width count (room for "99 selected", same-width digits): Action
+   after it stays put while records are picked. */
+#account-detail .section-head.trades-head .select-count { flex: 0 0 auto; min-width: 4.6rem; font-variant-numeric: tabular-nums; }
+/* While selecting, the count + Action keep their slot even before the
+   first record is picked (invisible, not removed), so picking one never
+   reflows the row and an open search field already leaves room for them. */
+#account-detail .section-head.trades-head .is-idle { visibility: hidden; }
+.trades-head-break { display: none; }
 /* Keep Filter / + Ledger / + Record spacing compact in both selection modes.
    Desktop only: the 1rem header gap less 0.35rem gives the pills an even
    ~10px, which is the phone header's own gap already, so phones keep it. */
@@ -66,7 +82,17 @@
 /* Group mains: sub-accounts stack exactly like the home list. */
 .group-subs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0; }
 
-.ghost.select-on {
+/* Active trades filter: same filled pill as an active Select, so the label
+   can stay "Filter" (fixed width) whatever is applied. */
+button.ghost.filter-on,
+button.ghost.filter-on:hover {
+  color: var(--accent-ink);
+  border-color: transparent;
+  background: var(--accent);
+}
+
+.ghost.select-on,
+button.ghost.select-on:hover {
   color: var(--accent-ink);
   border-color: transparent;
   background: var(--accent);

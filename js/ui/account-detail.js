@@ -494,6 +494,25 @@ function renderAccountDetail(st, id) {
       else { tradeSelectionMode = true; render(); }
     });
     if (atrades.length) tHead.appendChild(tradeSelectBtn);
+    // Selection count + Action sit right after Select. Their slot is always
+    // there (invisible until records are picked), so entering selection mode
+    // or picking records never shifts the tools or resizes an open search.
+    if (atrades.length) {
+      var nSel = tradeSelectionMode ? selectedTradeCount() : 0;
+      var countEl = document.createElement('span');
+      countEl.className = 'muted select-count' + (nSel === 0 ? ' is-idle' : '');
+      countEl.setAttribute('data-trade-select-count', '1');
+      countEl.textContent = nSel + ' selected';
+      tHead.appendChild(countEl);
+      tHead.appendChild(buildTradeAction(acc.id));
+    }
+    // Phones: the tools below start a second row from the first paint (a
+    // zero-height full-width break), instead of wrapping one by one when a
+    // click makes the row longer.
+    var toolsBreak = document.createElement('span');
+    toolsBreak.className = 'trades-head-break';
+    toolsBreak.setAttribute('aria-hidden', 'true');
+    tHead.appendChild(toolsBreak);
     // Search sits left of Filter: a magnifier that slides out into a field.
     tHead.appendChild(buildTradeSearch(acc));
     tHead.appendChild(buildTradeTypeFilter(acc, atrades));
@@ -515,16 +534,6 @@ function renderAccountDetail(st, id) {
       }
     }
     tHead.appendChild(tAdd);
-    if (tradeSelectionMode) {
-      var nSel = selectedTradeCount();
-      var countEl = document.createElement('span');
-      countEl.className = 'muted select-count';
-      countEl.setAttribute('data-trade-select-count', '1');
-      countEl.textContent = nSel + ' selected';
-      countEl.hidden = nSel === 0;
-      tHead.appendChild(countEl);
-      tHead.appendChild(buildTradeAction(acc.id));
-    }
   host.appendChild(tHead);
     // The record list (cards + bottom bar) lives in its own box so the
     // record search can repaint just the list while the reader types: the

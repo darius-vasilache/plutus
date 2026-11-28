@@ -2,9 +2,11 @@
 'use strict';
 // Record search in a real browser: the magnifier left of Filter opens into a
 // field, typing narrows the list without losing focus (also across a full
-// render), Escape clears then folds it, the open field never moves Filter,
-// and on phones a field that still filters folds into a highlighted
-// magnifier once focus leaves. Network blocked; all figures are invented.
+// render), Escape clears then folds it. The Trades header never reflows
+// after a click: opening the search, applying a filter, entering selection
+// mode and picking records leave every control where it was, on desktop and
+// on phones (where the tools sit on their own second row from the start).
+// Network blocked; all figures are invented.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -63,7 +65,8 @@ const state = JSON.stringify({
     return {
       cls: w.className, boxW: box.width, boxRight: box.right, filterLeft: f.left,
       focused: !!document.activeElement && document.activeElement.hasAttribute('data-trade-search-input'),
-      prevIsSelect: !!w.previousElementSibling && w.previousElementSibling.hasAttribute('data-trade-select-btn'),
+      selectBeforeSearch: !!document.querySelector('.trades-head [data-trade-select-btn]') &&
+        !!(document.querySelector('.trades-head [data-trade-select-btn]').compareDocumentPosition(w) & 4),
       nextIsFilter: !!w.nextElementSibling && w.nextElementSibling.classList.contains('filter-wrap'),
       range: document.querySelector('[data-trade-range]').textContent
     };
@@ -73,7 +76,7 @@ const state = JSON.stringify({
   const page = await open({ viewport: { width: 1200, height: 900 } });
   let s = await info(page);
   assert.equal(s.nextIsFilter, true, 'the magnifier sits directly left of Filter');
-  assert.equal(s.prevIsSelect, true, 'Select stays left of the magnifier');
+  assert.equal(s.selectBeforeSearch, true, 'Select stays left of the magnifier');
   assert.ok(!/is-open/.test(s.cls) && s.boxW < 40, 'closed: a round icon button');
   const filterLeft = s.filterLeft;
   await page.click('.trade-search-btn');
@@ -126,6 +129,37 @@ const state = JSON.stringify({
   assert.equal((await listed(page)).length, 6);
   await page.close();
 
+  // Header positions never change after clicks (search, filter, selection).
+  // Positions relative to the header (clicks may scroll the page).
+  const pos = (p) => p.evaluate(() => {
+    const h = document.querySelector('.trades-head').getBoundingClientRect();
+    return Array.from(document.querySelectorAll('.trades-head > *')).filter(e => e.offsetWidth && !e.classList.contains('trades-head-break')).map(e => {
+      const r = e.getBoundingClientRect();
+      return (e.getAttribute('data-trade-select-btn') ? 'select' : e.className.split(' ')[0]) + '@' + Math.round(r.left - h.left) + ',' + Math.round(r.top - h.top);
+    }).join(' ');
+  });
+  async function stableHeader(p, label) {
+    await p.goto(base + '/account/btc', { waitUntil: 'load' });
+    await p.waitForFunction(() => typeof uiBooted !== 'undefined' && uiBooted);
+    await p.evaluate(() => { tradeSearchByAccount = {}; tradeSearchOpenByAccount = {}; tradeTypeFilterByAccount = {}; tradeDateFilterByAccount = {}; render(); });
+    const before = await pos(p);
+    await p.evaluate(() => setTradeTypeFilter('btc', ['buy', 'sell']));
+    assert.equal(await pos(p), before, label + ': applying a filter moves nothing');
+    assert.equal(await p.evaluate(() => document.querySelector('.trades-head [data-filter-btn]').textContent), 'Filter', label + ': the Filter label keeps its width');
+    assert.ok(await p.evaluate(() => document.querySelector('.trades-head [data-filter-btn]').classList.contains('filter-on')), label + ': an active filter fills the pill');
+    await p.click('[data-trade-select-btn]');
+    assert.equal(await pos(p), before, label + ': entering selection mode moves nothing');
+    await p.evaluate(() => { selectedTrades = { r0: true, r1: true }; syncTradeSelectionUI(); });
+    assert.equal(await pos(p), before, label + ': picking records moves nothing');
+    const shown = await p.evaluate(() => getComputedStyle(document.querySelector('.trades-head [data-trade-action-wrap]')).visibility);
+    assert.equal(shown, 'visible', label + ': Action shows once records are picked');
+    await p.click('[data-trade-select-btn]');
+    await p.evaluate(() => setTradeTypeFilter('btc', null));
+  }
+  const desk2 = await open({ viewport: { width: 1200, height: 900 } });
+  await stableHeader(desk2, 'desktop');
+  await desk2.close();
+
   // --- Phone ---
   const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await phone.click('.trade-search-btn');
@@ -133,19 +167,22 @@ const state = JSON.stringify({
   s = await info(phone);
   const headLeft = await phone.evaluate(() => document.querySelector('.trades-head').getBoundingClientRect().left);
   assert.ok(/is-open/.test(s.cls), 'phone: opens');
-  assert.ok(Math.abs(s.boxRight - s.boxW - headLeft) < 2, 'phone: the field spans from the header start to the magnifier');
+  assert.ok(Math.abs(s.boxRight - s.boxW - headLeft) < 2, 'phone: the field spans its row from the start to the magnifier');
   assert.ok(s.boxRight <= s.filterLeft, 'phone: Filter stays visible');
+  const rows = await phone.evaluate(() => {
+    const t = document.querySelector('.trades-head [data-trade-select-btn]').getBoundingClientRect();
+    const f = document.querySelector('.trades-head [data-filter-btn]').getBoundingClientRect();
+    return f.top >= t.bottom;
+  });
+  assert.equal(rows, true, 'phone: the tools sit on their own row below title + Select');
   await phone.keyboard.type('sell');
   await phone.waitForTimeout(300);
   await phone.mouse.click(5, 820);
   await phone.waitForTimeout(450);
   s = await info(phone);
-  assert.ok(!/is-open/.test(s.cls) && /has-query/.test(s.cls), 'phone: a field that filters folds into a highlighted magnifier');
-  assert.equal((await listed(phone)).length, 6, 'the search keeps filtering while folded');
-  await phone.click('.trade-search-btn');
-  await phone.waitForTimeout(450);
-  const val = await phone.evaluate(() => document.querySelector('[data-trade-search-input]').value);
-  assert.equal(val, 'sell', 'reopening shows the active query');
+  assert.ok(/is-open/.test(s.cls) && /has-query/.test(s.cls), 'phone: a field that filters stays open (Select is on the other row)');
+  assert.equal((await listed(phone)).length, 6);
+  await stableHeader(phone, 'phone');
   await phone.close();
 
   assert.deepEqual(errors, [], 'no page errors');
