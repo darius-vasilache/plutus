@@ -493,6 +493,7 @@ function clearTradeTypeFilterState(accountId) {
   try { delete tradeDateFilterByAccount[accountId]; } catch (e) { /* ignore */ }
   try { delete tradeDateDraftByAccount[accountId]; } catch (e) { /* ignore */ }
   try { delete tradeFilterSectionByAccount[accountId]; } catch (e) { /* ignore */ }
+  try { clearTradeSearchState(accountId); } catch (e) { /* ignore */ }
 }
 
 function closeTradeTypeFilter(moveFocus) {

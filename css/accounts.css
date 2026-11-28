@@ -30,10 +30,14 @@
 /* Keep Select at its original position; the filter and following
    add controls remain packed against the right edge. */
 #account-detail .section-head .filter-wrap { margin-left: auto; }
-/* Keep Filter / + Ledger / + Record spacing compact in both selection modes. */
-#account-detail .section-head.trades-head .filter-wrap + button,
-#account-detail .section-head.trades-head .filter-wrap + button + .t-add {
-  margin-left: -0.35rem;
+/* Keep Filter / + Ledger / + Record spacing compact in both selection modes.
+   Desktop only: the 1rem header gap less 0.35rem gives the pills an even
+   ~10px, which is the phone header's own gap already, so phones keep it. */
+@media (min-width: 721px) {
+  #account-detail .section-head.trades-head .filter-wrap + button,
+  #account-detail .section-head.trades-head .filter-wrap + button + .t-add {
+    margin-left: -0.35rem;
+  }
 }
 /* Group Ledgers header (title + currency select + Ledger button): the
    select hugs the button at the right edge, like the trades filter. */

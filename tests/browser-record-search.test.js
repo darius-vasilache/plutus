@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+'use strict';
+// Record search in a real browser: the magnifier left of Filter opens into a
+// field, typing narrows the list without losing focus (also across a full
+// render), Escape clears then folds it, the open field never moves Filter,
+// and on phones a field that still filters folds into a highlighted
+// magnifier once focus leaves. Network blocked; all figures are invented.
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { loadChromium, launchChromium } = require('./browser-env');
+
+const chromium = loadChromium('browser-record-search');
+const root = path.join(__dirname, '..');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split('?')[0]);
+  if (p === '/' || p.indexOf('/account') === 0) p = '/index.html';
+  const f = path.join(root, p);
+  if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' });
+  res.end(fs.readFileSync(f));
+});
+
+const lock = { pair: 'EUR/EUR', rate: 1, source: '1:1', interpolated: false };
+const trades = [];
+for (let i = 0; i < 30; i++) {
+  const date = '2025-' + String(1 + (i % 12)).padStart(2, '0') + '-' + String(1 + i % 28).padStart(2, '0');
+  trades.push({ id: 'r' + i, type: i % 5 === 4 ? 'sell' : 'buy', symbol: 'BTC', qty: 0.01 * (i + 1), total: 100 * (i + 1) + 0.5, currency: 'EUR', date, fee: 0, feeCurrency: 'EUR', note: i === 3 ? 'birthday gift' : '', fxLock: lock, accountId: 'btc', txid: 'tx' + (1000 + i) + 'abc', createdAt: '2025-01-01T00:00:00.000Z' });
+}
+const state = JSON.stringify({
+  settings: { mainCurrency: 'EUR', costMethod: 'fifo', dateFormat: 'YYYY-MM-DD' },
+  accounts: [{ id: 'btc', name: 'BTC main', ticker: 'BTC', kind: 'crypto', createdAt: '2025-01-01T00:00:00.000Z' }],
+  trades,
+  priceOverrides: { BTC: { price: 30000, vs: 'EUR' } }
+});
+
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const browser = await launchChromium(chromium, 'browser-record-search');
+  const errors = [];
+  async function open(opts) {
+    const page = await browser.newPage(opts);
+    page.on('pageerror', e => errors.push(e.message));
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
+    await page.addInitScript((s) => {
+      localStorage.setItem('inoculens.consent.v1', JSON.stringify({ choice: 'declined' }));
+      if (!sessionStorage.getItem('seeded')) { localStorage.setItem('inoculens.v2', s); sessionStorage.setItem('seeded', '1'); }
+    }, state);
+    await page.goto(base + '/account/btc', { waitUntil: 'load' });
+    await page.waitForFunction(() => typeof uiBooted !== 'undefined' && uiBooted);
+    await page.waitForSelector('.trade-block');
+    await page.waitForSelector('#app-loader', { state: 'hidden' }).catch(() => {});
+    return page;
+  }
+  const listed = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#account-detail .trade-block')).map(b => b.getAttribute('data-trade')));
+  const info = (page) => page.evaluate(() => {
+    const w = document.querySelector('.trade-search');
+    const box = w.querySelector('.trade-search-box').getBoundingClientRect();
+    const f = document.querySelector('.trades-head [data-filter-btn]').getBoundingClientRect();
+    return {
+      cls: w.className, boxW: box.width, boxRight: box.right, filterLeft: f.left,
+      focused: !!document.activeElement && document.activeElement.hasAttribute('data-trade-search-input'),
+      prevIsSelect: !!w.previousElementSibling && w.previousElementSibling.hasAttribute('data-trade-select-btn'),
+      nextIsFilter: !!w.nextElementSibling && w.nextElementSibling.classList.contains('filter-wrap'),
+      range: document.querySelector('[data-trade-range]').textContent
+    };
+  });
+
+  // --- Desktop ---
+  const page = await open({ viewport: { width: 1200, height: 900 } });
+  let s = await info(page);
+  assert.equal(s.nextIsFilter, true, 'the magnifier sits directly left of Filter');
+  assert.equal(s.prevIsSelect, true, 'Select stays left of the magnifier');
+  assert.ok(!/is-open/.test(s.cls) && s.boxW < 40, 'closed: a round icon button');
+  const filterLeft = s.filterLeft;
+  await page.click('.trade-search-btn');
+  await page.waitForTimeout(450);
+  s = await info(page);
+  assert.ok(/is-open/.test(s.cls) && s.boxW > 200, 'open: slides out into a field');
+  assert.equal(s.focused, true, 'opening focuses the field');
+  assert.equal(s.filterLeft, filterLeft, 'opening never moves Filter');
+  assert.ok(s.boxRight <= s.filterLeft, 'the field grows leftwards from the magnifier slot');
+
+  await page.keyboard.type('tx1011');
+  await page.waitForTimeout(350);
+  assert.deepEqual(await listed(page), ['r11'], 'tx id search narrows the list');
+  s = await info(page);
+  assert.equal(s.focused, true, 'typing keeps focus');
+  assert.equal(s.range, 'Showing 1–1 of 1');
+  // A background repaint rebuilds the page: focus and caret come back.
+  await page.evaluate(() => { const i = document.querySelector('[data-trade-search-input]'); i.setSelectionRange(2, 2); render(); });
+  const caret = await page.evaluate(() => { const i = document.activeElement; return i && i.hasAttribute('data-trade-search-input') ? [i.value, i.selectionStart] : null; });
+  assert.deepEqual(caret, ['tx1011', 2], 'a full render keeps the query, focus and caret');
+
+  await page.fill('[data-trade-search-input]', '€1,200.50');
+  await page.waitForTimeout(300);
+  assert.deepEqual(await listed(page), ['r11'], 'amount search');
+  await page.fill('[data-trade-search-input]', 'birthday');
+  await page.waitForTimeout(300);
+  assert.deepEqual(await listed(page), ['r3'], 'note search');
+  await page.fill('[data-trade-search-input]', 'nothing-like-this');
+  await page.waitForTimeout(300);
+  assert.deepEqual(await listed(page), []);
+  assert.equal((await info(page)).range, 'No records match this search');
+
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  assert.equal((await listed(page)).length, 25, 'Escape clears the query (first page of all records)');
+  assert.ok(/is-open/.test((await info(page)).cls), 'the first Escape keeps the field open');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(450);
+  assert.ok(!/is-open/.test((await info(page)).cls), 'the second Escape folds it back into the magnifier');
+
+  // A query survives navigation inside the page (pager) and the desktop
+  // field stays open while it filters.
+  await page.click('.trade-search-btn');
+  await page.keyboard.type('sell');
+  await page.waitForTimeout(300);
+  await page.mouse.click(5, 880);
+  await page.waitForTimeout(450);
+  s = await info(page);
+  assert.ok(/is-open/.test(s.cls) && /has-query/.test(s.cls), 'desktop: a field that filters stays open');
+  assert.equal((await listed(page)).length, 6);
+  await page.close();
+
+  // --- Phone ---
+  const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await phone.click('.trade-search-btn');
+  await phone.waitForTimeout(450);
+  s = await info(phone);
+  const headLeft = await phone.evaluate(() => document.querySelector('.trades-head').getBoundingClientRect().left);
+  assert.ok(/is-open/.test(s.cls), 'phone: opens');
+  assert.ok(Math.abs(s.boxRight - s.boxW - headLeft) < 2, 'phone: the field spans from the header start to the magnifier');
+  assert.ok(s.boxRight <= s.filterLeft, 'phone: Filter stays visible');
+  await phone.keyboard.type('sell');
+  await phone.waitForTimeout(300);
+  await phone.mouse.click(5, 820);
+  await phone.waitForTimeout(450);
+  s = await info(phone);
+  assert.ok(!/is-open/.test(s.cls) && /has-query/.test(s.cls), 'phone: a field that filters folds into a highlighted magnifier');
+  assert.equal((await listed(phone)).length, 6, 'the search keeps filtering while folded');
+  await phone.click('.trade-search-btn');
+  await phone.waitForTimeout(450);
+  const val = await phone.evaluate(() => document.querySelector('[data-trade-search-input]').value);
+  assert.equal(val, 'sell', 'reopening shows the active query');
+  await phone.close();
+
+  assert.deepEqual(errors, [], 'no page errors');
+  await browser.close();
+  server.close();
+  console.log('browser-record-search: ok');
+})().catch((e) => { console.error(e); process.exit(1); });
