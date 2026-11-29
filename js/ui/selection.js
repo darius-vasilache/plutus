@@ -81,16 +81,30 @@ function syncTradeSelectionUI() {
       var cb = card.querySelector ? card.querySelector('[data-select-check]') : null;
       if (cb) cb.checked = on;
     });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-trade-select-count]'), function (count) {
-      count.textContent = n + ' selected';
-      // Kept in place but invisible while nothing is picked (css/accounts.css):
-      // the header slot never collapses, so picking records never reflows it.
-      if (count.classList) count.classList.toggle('is-idle', !(tradeSelectionMode && n > 0));
-    });
     Array.prototype.forEach.call(document.querySelectorAll('[data-trade-action-wrap]'), function (awrap) {
-      if (awrap.classList) awrap.classList.toggle('is-idle', !(tradeSelectionMode && n > 0));
+      if (awrap.classList) awrap.classList.toggle('has-picks', tradeSelectionMode && n > 0);
     });
   } catch (e) { /* ignore */ }
+  syncSelectTab();
+}
+
+// The picked-records count lives on a tab rising from the top of the
+// floating dock (below 1024px; its shape is drawn by js/ui/dock-tab.js) or
+// on a floating pill at the bottom of the page (desktop rail), so it stays in view while the reader scrolls and picks. Shown only
+// on an account page, in selection mode, with at least one record picked.
+function syncSelectTab() {
+  try {
+    var tab = document.getElementById('select-tab');
+    if (!tab) return;
+    var n = selectedTradeCount();
+    var det = document.getElementById('account-detail');
+    var on = tradeSelectionMode && n > 0 && !!det && !det.hidden;
+    var text = tab.querySelector('[data-select-tab-text]');
+    if (on && text) text.textContent = n + ' selected';
+    tab.classList.toggle('is-on', on);
+    tab.setAttribute('aria-hidden', on ? 'false' : 'true');
+    if (typeof syncDockShape === 'function') syncDockShape(false);
+  } catch (e) { /* decorative */ }
 }
 
 function closeTradeAction() {
@@ -301,13 +315,31 @@ function findTradeById(st, id) {
   return (st.trades || []).find(function (t) { return t && t.id === id; });
 }
 
-function buildTradeAction(accId) {
+// Select / Action slot of the Trades header. Two faces share one grid cell
+// (css/accounts.css): Select while browsing and before anything is picked;
+// once records are picked, the Action pill with a red cancel × inside its
+// left end. The hidden face keeps its size (visibility only), so the slot is
+// always as wide as the wider face and switching never moves the header.
+function buildTradeAction(accId, selectBtn) {
   var wrap = document.createElement('div');
-  wrap.className = 'filter-wrap';
+  wrap.className = 'filter-wrap trade-select-wrap';
   wrap.setAttribute('data-trade-action-wrap', '1');
   var n = selectedTradeCount();
-  // Invisible (not removed) while nothing is picked: see syncTradeSelectionUI.
-  if (!(tradeSelectionMode && n > 0)) wrap.className += ' is-idle';
+  if (tradeSelectionMode && n > 0) wrap.className += ' has-picks';
+  var selFace = document.createElement('div');
+  selFace.className = 'trade-select-face';
+  if (selectBtn) selFace.appendChild(selectBtn);
+  wrap.appendChild(selFace);
+  var actFace = document.createElement('div');
+  actFace.className = 'trade-action-face';
+  var cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'trade-select-cancel';
+  cancel.setAttribute('data-trade-select-cancel', '1');
+  cancel.setAttribute('aria-label', 'Cancel selection');
+  cancel.title = 'Cancel selection';
+  cancel.appendChild(tradeSelectCancelIcon());
+  cancel.addEventListener('click', function () { cancelTradeSelection(); });
   var btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'ghost';
@@ -319,7 +351,9 @@ function buildTradeAction(accId) {
     tradeActionOpen = !tradeActionOpen;
     render();
   });
-  wrap.appendChild(btn);
+  actFace.appendChild(btn);
+  actFace.appendChild(cancel);
+  wrap.appendChild(actFace);
   var panel = document.createElement('div');
   panel.className = 'filter-panel';
   panel.setAttribute('data-trade-action-panel', '1');
@@ -342,4 +376,28 @@ function buildTradeAction(accId) {
   // at all times (like the account cards), so no selection mode is needed.
   wrap.appendChild(panel);
   return wrap;
+}
+
+function tradeSelectCancelIcon() {
+  var ns = 'http://www.w3.org/2000/svg';
+  if (typeof document.createElementNS !== 'function') {
+    var glyph = document.createElement('span');
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = '×';
+    return glyph;
+  }
+  var svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  var p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M6 6L18 18M18 6L6 18');
+  p.setAttribute('fill', 'none');
+  p.setAttribute('stroke', 'currentColor');
+  p.setAttribute('stroke-width', '2.8');
+  p.setAttribute('stroke-linecap', 'round');
+  svg.appendChild(p);
+  return svg;
 }

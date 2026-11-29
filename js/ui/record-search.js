@@ -358,9 +358,8 @@ function buildTradeSearch(acc) {
 // cap and never over a control on that row (Select, the selection count,
 // Action), anchored at the magnifier slot so Filter / + Ledger / + Record
 // never move. When the header stacks the search on its own top row
-// (.search-top, see layoutTradeHead) the field can use that whole row; the
-// invisible selection slots there only count while selecting. With too
-// little room on the left it grows rightwards instead, over the tools.
+// (.search-top, see layoutTradeHead) the field can use that whole row. With
+// too little room on the left it grows rightwards instead, over the tools.
 function layoutTradeSearch(wrap) {
   if (!wrap || !wrap.getBoundingClientRect) return;
   var head = wrap.parentNode;
@@ -372,7 +371,6 @@ function layoutTradeSearch(wrap) {
   var stacked = !!(head.classList && head.classList.contains('search-top'));
   // A row of its own can take a wider field: phones fill the whole row.
   var cap = (stacked ? 24 : 20) * rem;
-  var selecting = !!(head.classList && head.classList.contains('is-selecting'));
   // Left bound: the nearest visible control before the slot on the same
   // row (plus a gap), else the header's own left edge.
   var bound = h.left;
@@ -380,10 +378,6 @@ function layoutTradeSearch(wrap) {
     if (!prev.getBoundingClientRect) continue;
     // The row break is not a control (stacked, it sits between the rows).
     if (prev.classList && prev.classList.contains('trades-head-break')) continue;
-    // Slots kept invisible (the selection count + Action) still count, except
-    // on the stacked search row outside selection mode: there the field may
-    // cover them, and entering selection mode re-lays it out (full render).
-    if (stacked && !selecting && prev.classList && prev.classList.contains('is-idle')) continue;
     var pr = prev.getBoundingClientRect();
     if (!(pr.width > 0) || !(pr.height > 0)) continue;
     if (pr.bottom <= w.top || pr.top >= w.bottom) break; // another row: whole row is free
@@ -407,12 +401,12 @@ function tradeSearchRem() {
 // the single row (title, Select, selection slots … search, Filter, + Ledger,
 // + Record) stays when it fits on one line AND leaves the field at least
 // TRADE_SEARCH_MIN_ROOM_REM to open leftwards. Otherwise (phones, narrow
-// windows) the head takes .search-top: the selection slots and the
-// magnifier move onto their own top row, right-aligned, where the field can
-// open leftwards across the row; title + Select share the row below with
-// Filter / + Ledger. The decision reads only fixed-size slots (the closed
-// magnifier slot, the always-reserved selection slots), never the search or
-// selection state, so no click can flip it.
+// windows) the head takes .search-top: the magnifier moves onto its own top
+// row, right-aligned, where the field can open leftwards across the row;
+// title + Select share the row below with Filter / + Ledger. The decision
+// reads only fixed-size slots (the closed magnifier slot, the Select/Action
+// slot sized to its wider face), never the search or selection state, so no
+// click can flip it.
 var TRADE_SEARCH_MIN_ROOM_REM = 12;
 function layoutTradeHead(head) {
   if (!head || !head.getBoundingClientRect || !head.classList) return;

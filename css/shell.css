@@ -223,6 +223,107 @@ body:has(#view-home:not([hidden])) #nav-home { color: var(--text); background: v
 /* A modal owns the screen */
 body.modal-open #dock { display: none; }
 
+/* Floating dock (below 1024px, phones and tablets) as one glass surface
+   (js/ui/dock-tab.js): the dock's glass,
+   border and shadow ring move onto .dock-surface (clipped to the pill, plus
+   the picked-count tab when it shows) and .dock-outline (one SVG stroke
+   along that outline), so dock and tab are a single material with no seam.
+   The drop shadow stays on the dock. Without the script the dock keeps its
+   own glass (no .has-shape) and the tab is not drawn. */
+#dock .dock-surface,
+#dock .dock-outline { display: none; }
+@media (max-width: 1023px) {
+  #dock.has-shape {
+    background: none;
+    border-color: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.85);
+  }
+  #dock.has-shape .dock-surface,
+  #dock.has-shape .dock-outline {
+    display: block;
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+  }
+  #dock.has-shape .dock-surface {
+    background: rgba(22, 22, 23, 0.82);
+    backdrop-filter: saturate(1.4) blur(22px);
+    -webkit-backdrop-filter: saturate(1.4) blur(22px);
+  }
+  #dock.has-shape .dock-outline { overflow: visible; }
+  .dock-outline-line { fill: none; stroke: var(--border-strong); stroke-width: 1; }
+  .dock-outline-ring { fill: none; stroke: rgba(255, 255, 255, 0.05); stroke-width: 1; }
+}
+
+/* Picked-records count (js/ui/selection.js syncSelectTab). Below 1024px
+   only the text lives here; the tab's shape is part of the dock's surface (above).
+   The box sits on the dock's top border and clips there; the text slides up
+   out of it while dock-tab.js grows the tab around it, same duration and
+   curve. Centred by auto margins at its own width. */
+#select-tab {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  width: max-content;
+  margin: 0 auto;
+  overflow: hidden;
+  pointer-events: none;
+}
+#select-tab .select-tab-in {
+  padding: 0.38rem 1.15rem 0.42rem;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transform: translateY(100%);
+  transition: transform 0.34s var(--ease);
+}
+#select-tab.is-on .select-tab-in { transform: translateY(0); }
+#dock:not(.has-shape) #select-tab { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  #select-tab .select-tab-in { transition: none; }
+}
+/* Room below the last record while the tab adds to the dock's height. */
+@media (max-width: 1023px) {
+  body:has(#select-tab.is-on) main { padding-bottom: 9rem; }
+}
+/* Desktop (>= 1024px): Home and Settings live in the side rail and there is
+   no floating dock, so the count is its own glass pill rising from below at
+   the bottom centre of the content column (fixed: the rail drops its glass,
+   so it is no containing block). */
+@media (min-width: 1024px) {
+  #dock:not(.has-shape) #select-tab { display: block; }
+  #select-tab {
+    position: fixed;
+    right: auto;
+    margin: 0;
+    transform: translateX(-50%);
+    left: calc(var(--rail) + (100vw - var(--rail)) / 2);
+    bottom: calc(1.4rem + env(safe-area-inset-bottom));
+    padding: 0;
+    overflow: visible;
+  }
+  #select-tab .select-tab-in {
+    padding: 0.5rem 1.05rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: rgba(22, 22, 23, 0.94);
+    backdrop-filter: saturate(1.4) blur(22px);
+    -webkit-backdrop-filter: saturate(1.4) blur(22px);
+    box-shadow: var(--shadow-pop);
+    font-size: 0.82rem;
+    opacity: 0;
+    transform: translateY(0.9rem);
+    transition: transform 0.34s var(--ease), opacity 0.24s ease;
+  }
+  #select-tab.is-on .select-tab-in { opacity: 1; transform: translateY(0); }
+}
+
 @media (min-width: 1024px) {
   body { padding-left: var(--rail); }
 
@@ -286,8 +387,12 @@ body.modal-open #dock { display: none; }
   body.modal-open #dock { display: flex; }
 }
 
-/* One entry point per width: the Trades header carries "+ Record" above 720px,
-   so the dock's Add record only exists where that button is hidden. */
-@media (min-width: 721px) {
+/* One entry point per width. Below 1024px (phones and tablets) the
+   floating dock carries Add record, so the Trades header's "+ Record" is
+   hidden; with the desktop rail (no floating dock) the header owns it. */
+@media (max-width: 1023px) {
+  #account-detail .t-add { display: none; }
+}
+@media (min-width: 1024px) {
   #fab-trade { display: none !important; }
 }
