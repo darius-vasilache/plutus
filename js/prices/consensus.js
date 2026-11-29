@@ -287,3 +287,63 @@ function consensusFinalize(syms, cur, entries, asked) {
     return out;
   });
 }
+
+// Live fiat rate (units of `to` per `from`) from the venues' own fiat and
+// stablecoin markets, through the same bridges as crypto prices. Only the
+// venues that list the pair are asked; their answers are shared with price
+// runs. Resolves {rate, source} or rejects when no venue has the pair.
+var VENUE_FX_VENUES = {
+  EUR: ['kraken', 'coinbase', 'binance', 'okx', 'cryptocom', 'bitvavo'],
+  GBP: ['kraken', 'coinbase'],
+  CHF: ['kraken', 'coinbase'],
+  RON: ['coinbase']
+};
+var VENUE_FX_WAIT_MS = 3000; // past this, answer with the venues that replied
+function fetchVenueFxRate(from, to, fetchImpl) {
+  var a = String(from || '').toUpperCase();
+  var b = String(to || '').toUpperCase();
+  var codes = [a, b].filter(function (c) { return c !== 'USD'; });
+  var ids = [];
+  for (var i = 0; i < codes.length; i++) {
+    var list = VENUE_FX_VENUES[codes[i]];
+    if (!list) return Promise.reject(new Error('fx-no-live'));
+    list.forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id); });
+  }
+  var f = fetchImpl || ((typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null);
+  if (!f || !codes.length) return Promise.reject(new Error('fx-no-live'));
+  var venues = PRICE_VENUES.filter(function (v) { return ids.indexOf(v.id) !== -1; });
+  return new Promise(function (resolve, reject) {
+    var entries = [];
+    var pending = venues.length;
+    var done = false;
+    var timer = null;
+    function attempt(final) {
+      if (done) return;
+      var usdPer = consensusBridges(entries, Date.now());
+      var ok = usdPer[a] && usdPer[b] && !(usdPer.assumed[a] || usdPer.assumed[b]);
+      // Two answering venues give a cross-checked rate; otherwise wait for
+      // the rest (or the timer) before trusting a single one.
+      if (!final && !(ok && entries.length >= Math.min(2, venues.length))) return;
+      done = true;
+      if (timer) { try { clearTimeout(timer); } catch (e) { /* ignore */ } }
+      if (!ok) { reject(new Error('fx-no-live')); return; }
+      var rate = usdPer[a] / usdPer[b];
+      if (!isFinite(rate) || rate <= 0) { reject(new Error('fx-no-live')); return; }
+      resolve({ rate: rate, source: 'Live (' + entries.map(function (e) { return e.venue.label; }).join(', ') + ')' });
+    }
+    venues.forEach(function (v) {
+      var job;
+      try { job = v.load([], 'USD', f); } catch (e) { job = null; }
+      Promise.resolve(job).then(null, function () { return []; }).then(function (obs) {
+        pending--;
+        if (Array.isArray(obs) && obs.length) {
+          entries.push({ venue: v, rank: PRICE_VENUES.indexOf(v), obs: obs });
+          entries.sort(function (x, y) { return x.rank - y.rank; });
+        }
+        attempt(pending === 0);
+      });
+    });
+    timer = setTimeout(function () { attempt(true); }, VENUE_FX_WAIT_MS);
+    if (timer && typeof timer.unref === 'function') { try { timer.unref(); } catch (e) { /* ignore */ } }
+  });
+}

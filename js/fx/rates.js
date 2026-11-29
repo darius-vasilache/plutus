@@ -190,8 +190,93 @@ function fetchEcbRateRange(startDay, endDay, from, to) {
 }
 
 // Current live-price conversions must not depend on the historical ECB archive.
-// Try independent public FX services on separate domains; historical accounting
-// continues to use fetchEcbRate() and its date-pinned ECB fixings.
+// Today's rate comes first from the live crypto venues' own fiat markets
+// (fetchVenueFxRate: Kraken, Coinbase, Binance, OKX, Crypto.com, Bitvavo),
+// which track the interbank rate within hundredths of a percent; then from
+// five daily services on separate domains and CDNs, asked at once and taken
+// in order of preference (the first that answers wins once every source
+// ahead of it has failed). Historical accounting keeps using fetchEcbRate()
+// and its date-pinned ECB fixings. Answers are shared per pair for a short
+// while, so one refresh converting many quotes asks once.
+var SPOT_FX_LIVE_TTL_MS = 60000;
+var SPOT_FX_DAILY_TTL_MS = 10 * 60000;
+var SPOT_FX_MAX_AGE_MS = 5 * 86400000; // a daily rate older than this is not "today"
+var spotFxCache = {}; // 'FROM|TO' -> {at, ttl, promise}
+
+function spotFxDailySources(effFrom, effTo, day) {
+  var fromLow = effFrom.toLowerCase();
+  var toLow = effTo.toLowerCase();
+  function recent(ms) { return !(isFinite(ms) && ms > 0) || Date.now() - ms <= SPOT_FX_MAX_AGE_MS; }
+  function currencyApi(data) {
+    if (data && data.date && !recent(Date.parse(String(data.date) + 'T00:00:00Z'))) return NaN;
+    var rates = data && data[fromLow];
+    return Number(rates && rates[toLow]);
+  }
+  return [
+    {
+      url: 'https://api.frankfurter.dev/v2/providers/ecb/rate/' + encodeURIComponent(fromLow) +
+        '/' + encodeURIComponent(toLow) + '?date=' + encodeURIComponent(day),
+      parse: function (data) {
+        var base = String(data && data.base || '').toUpperCase();
+        var quote = String(data && data.quote || '').toUpperCase();
+        if ((base && base !== effFrom) || (quote && quote !== effTo)) return NaN;
+        if (data && data.date && !recent(Date.parse(String(data.date).slice(0, 10) + 'T00:00:00Z'))) return NaN;
+        return Number(data && data.rate);
+      },
+      name: 'ECB'
+    },
+    {
+      url: 'https://open.er-api.com/v6/latest/' + encodeURIComponent(effFrom),
+      parse: function (data) {
+        if (data && data.result && data.result !== 'success') return NaN;
+        var base = String(data && data.base_code || '').toUpperCase();
+        if (base && base !== effFrom) return NaN;
+        if (data && data.time_last_update_unix && !recent(Number(data.time_last_update_unix) * 1000)) return NaN;
+        return Number(data && data.rates && data.rates[effTo]);
+      },
+      name: 'ExchangeRate-API'
+    },
+    {
+      url: 'https://latest.currency-api.pages.dev/v1/currencies/' + encodeURIComponent(fromLow) + '.json',
+      parse: currencyApi,
+      name: 'Currency-API'
+    },
+    {
+      url: 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/' + encodeURIComponent(fromLow) + '.json',
+      parse: currencyApi,
+      name: 'Currency-API (jsDelivr)'
+    },
+    {
+      url: 'https://www.floatrates.com/daily/' + encodeURIComponent(fromLow) + '.json',
+      parse: function (data) {
+        var row = data && data[toLow];
+        if (!row || String(row.code || '').toUpperCase() !== effTo) return NaN;
+        if (row.date && !recent(Date.parse(row.date))) return NaN;
+        return Number(row.rate);
+      },
+      name: 'FloatRates'
+    }
+  ];
+}
+
+function fetchSpotFxDaily(effFrom, effTo, day, fetcher) {
+  var sources = spotFxDailySources(effFrom, effTo, day);
+  var answers = sources.map(function (source) {
+    return fetchWithTimeout(fetcher, source.url, 5000).then(function (res) {
+      if (!res || !res.ok) throw new Error('fx-http');
+      return res.json();
+    }).then(function (data) {
+      var rate = source.parse(data);
+      return (isFinite(rate) && rate > 0) ? { rate: rate, source: source.name } : null;
+    }, function () { return null; });
+  });
+  function pick(i) {
+    if (i >= answers.length) return Promise.reject(new Error('fx-unavailable'));
+    return answers[i].then(function (r) { return r || pick(i + 1); });
+  }
+  return pick(0);
+}
+
 function fetchSpotFxRate(date, from, to, fetchImpl) {
   var f = String(from || '').trim().toUpperCase();
   var t = String(to || '').trim().toUpperCase();
@@ -204,56 +289,22 @@ function fetchSpotFxRate(date, from, to, fetchImpl) {
   var fetcher = fetchImpl || ((typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null);
   if (!fetcher) return Promise.reject(new Error('fx-unavailable'));
   var day = isValidDateStr(date) && !isFutureDateStr(date) ? date.slice(0, 10) : todayStr();
-  var fromLow = effFrom.toLowerCase();
-  var toLow = effTo.toLowerCase();
-  var sources = [
-    {
-      url: 'https://api.frankfurter.dev/v2/providers/ecb/rate/' + encodeURIComponent(fromLow) +
-        '/' + encodeURIComponent(toLow) + '?date=' + encodeURIComponent(day),
-      parse: function (data) {
-        var base = String(data && data.base || '').toUpperCase();
-        var quote = String(data && data.quote || '').toUpperCase();
-        if ((base && base !== effFrom) || (quote && quote !== effTo)) return NaN;
-        return Number(data && data.rate);
-      },
-      name: 'ECB'
-    },
-    {
-      url: 'https://open.er-api.com/v6/latest/' + encodeURIComponent(effFrom),
-      parse: function (data) {
-        if (data && data.result && data.result !== 'success') return NaN;
-        var base = String(data && data.base_code || '').toUpperCase();
-        if (base && base !== effFrom) return NaN;
-        return Number(data && data.rates && data.rates[effTo]);
-      },
-      name: 'ExchangeRate-API'
-    },
-    {
-      url: 'https://latest.currency-api.pages.dev/v1/currencies/' + encodeURIComponent(fromLow) + '.json',
-      parse: function (data) {
-        var rates = data && data[fromLow];
-        return Number(rates && rates[toLow]);
-      },
-      name: 'Currency-API'
-    }
-  ];
-  function attempt(index) {
-    if (index >= sources.length) return Promise.reject(new Error('fx-unavailable'));
-    var source = sources[index];
-    return fetchWithTimeout(fetcher, source.url, 5000).then(function (res) {
-      if (!res || !res.ok) throw new Error('fx-http');
-      return res.json();
-    }).then(function (data) {
-      var rate = source.parse(data);
-      if (isFinite(rate) && rate > 0) return { rate: rate, source: source.name };
-      return null;
-    }, function () {
-      return null;
-    }).then(function (result) {
-      return result || attempt(index + 1);
-    });
-  }
-  return attempt(0);
+  var today = day === todayStr();
+  var key = effFrom + '|' + effTo + '|' + (today ? 'live' : day);
+  var hit = spotFxCache[key];
+  if (hit && Date.now() - hit.at < hit.ttl) return hit.promise;
+  var entry = { at: Date.now(), ttl: SPOT_FX_DAILY_TTL_MS, promise: null };
+  var live = today && typeof fetchVenueFxRate === 'function'
+    ? fetchVenueFxRate(effFrom, effTo, fetcher).then(function (r) { entry.ttl = SPOT_FX_LIVE_TTL_MS; return r; })
+    : Promise.reject(new Error('fx-no-live'));
+  entry.promise = live.then(null, function () {
+    return fetchSpotFxDaily(effFrom, effTo, day, fetcher);
+  }).then(null, function (e) {
+    if (spotFxCache[key] === entry) delete spotFxCache[key]; // a failure is not cached
+    throw e;
+  });
+  spotFxCache[key] = entry;
+  return entry.promise;
 }
 
 // --- Display conversion (main-currency switching) ---
