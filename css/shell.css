@@ -223,6 +223,99 @@ body:has(#view-home:not([hidden])) #nav-home { color: var(--text); background: v
 /* A modal owns the screen */
 body.modal-open #dock { display: none; }
 
+/* Picked-records count (js/ui/selection.js syncSelectTab). Phones: a tab
+   rising out of the dock's top edge, joined to it by concave shoulders, so
+   the count stays in view while the reader scrolls and picks. The outer box
+   clips at the dock's edge; the tab slides up out of it. Colors are opaque
+   matches of the dock's glass so the tab can cover the dock's top border
+   where they join. */
+#select-tab {
+  --tab-bg: #151516;
+  --tab-line: #363637;
+  --tab-r: 0.75rem;
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% - 1px);
+  transform: translateX(-50%);
+  padding: 0 var(--tab-r);
+  overflow: hidden;
+  pointer-events: none;
+}
+#select-tab .select-tab-in {
+  position: relative;
+  padding: 0.38rem 1rem 0.42rem;
+  border: 1px solid var(--tab-line);
+  border-bottom: 0;
+  border-radius: 0.95rem 0.95rem 0 0;
+  background: var(--tab-bg);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transform: translateY(100%);
+  transition: transform 0.34s var(--ease);
+}
+#select-tab.is-on .select-tab-in { transform: translateY(0); }
+/* Concave shoulders: a ring on the inside of a quarter circle, filled
+   outside it, meeting the dock's top edge. */
+#select-tab .select-tab-in::before,
+#select-tab .select-tab-in::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  /* 1px into the tab as well, hiding the anti-aliased side border there. */
+  width: calc(var(--tab-r) + 1px);
+  height: var(--tab-r);
+}
+/* Each shoulder spans from R outside the tab's padding edge to that edge,
+   so it also covers the tab's 1px side border over its last R pixels: the
+   arc (circle centred R outside the padding edge, ring R-1..R) takes over
+   the side line there and bends it into the dock's top edge. */
+#select-tab .select-tab-in::before {
+  left: calc(-1 * var(--tab-r));
+  background: radial-gradient(circle at 0 0, transparent calc(var(--tab-r) - 1px), var(--tab-line) calc(var(--tab-r) - 1px), var(--tab-line) var(--tab-r), var(--tab-bg) calc(var(--tab-r) + 0.5px));
+}
+#select-tab .select-tab-in::after {
+  right: calc(-1 * var(--tab-r));
+  background: radial-gradient(circle at 100% 0, transparent calc(var(--tab-r) - 1px), var(--tab-line) calc(var(--tab-r) - 1px), var(--tab-line) var(--tab-r), var(--tab-bg) calc(var(--tab-r) + 0.5px));
+}
+@media (prefers-reduced-motion: reduce) {
+  #select-tab .select-tab-in { transition: none; }
+}
+/* Room below the last record while the tab adds to the dock's height. */
+@media (max-width: 720px) {
+  body:has(#select-tab.is-on) main { padding-bottom: 9rem; }
+}
+/* Wider screens: the dock holds only icons (or is the desktop rail), too
+   narrow to carry a tab, so the count is its own glass pill that rises from
+   below: just above the dock on tablets, at the bottom centre of the page
+   beside the desktop rail. */
+@media (min-width: 721px) {
+  #select-tab {
+    bottom: calc(100% + 0.55rem);
+    padding: 0;
+    overflow: visible;
+  }
+  #select-tab .select-tab-in {
+    padding: 0.5rem 1.05rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: rgba(22, 22, 23, 0.94);
+    backdrop-filter: saturate(1.4) blur(22px);
+    -webkit-backdrop-filter: saturate(1.4) blur(22px);
+    box-shadow: var(--shadow-pop);
+    font-size: 0.82rem;
+    opacity: 0;
+    transform: translateY(0.9rem);
+    transition: transform 0.34s var(--ease), opacity 0.24s ease;
+  }
+  #select-tab.is-on .select-tab-in { opacity: 1; transform: translateY(0); }
+  #select-tab .select-tab-in::before,
+  #select-tab .select-tab-in::after { display: none; }
+}
+
 @media (min-width: 1024px) {
   body { padding-left: var(--rail); }
 
@@ -284,6 +377,13 @@ body.modal-open #dock { display: none; }
   }
   #dock .dock-label { display: inline; }
   body.modal-open #dock { display: flex; }
+  /* The rail is top-anchored and drops its glass (no containing block), so
+     the count pill is fixed to the bottom centre of the content column. */
+  #select-tab {
+    position: fixed;
+    left: calc(var(--rail) + (100vw - var(--rail)) / 2);
+    bottom: calc(1.4rem + env(safe-area-inset-bottom));
+  }
 }
 
 /* One entry point per width: the Trades header carries "+ Record" above 720px,

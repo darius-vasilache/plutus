@@ -131,6 +131,7 @@ function route() {
   // field that had focus before the rebuild gets it (and its caret) back.
   try { syncTradeSearch(); } catch (e) { /* ignore */ }
   syncTradeFab();
+  try { syncSelectTab(); } catch (e) { /* ignore */ }
 }
 
 // Trade entry lives inside accounts only; first-run onboarding keeps its own CTA.

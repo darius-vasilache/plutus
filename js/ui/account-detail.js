@@ -493,22 +493,12 @@ function renderAccountDetail(st, id) {
       if (tradeSelectionMode) cancelTradeSelection();
       else { tradeSelectionMode = true; render(); }
     });
-    if (atrades.length) tHead.appendChild(tradeSelectBtn);
-    // Selection count + Action sit right after Select. Their slot is always
-    // there (invisible until records are picked), so entering selection mode
-    // or picking records never shifts the tools or resizes an open search.
-    if (atrades.length) {
-      var nSel = tradeSelectionMode ? selectedTradeCount() : 0;
-      var countEl = document.createElement('span');
-      countEl.className = 'muted select-count' + (nSel === 0 ? ' is-idle' : '');
-      countEl.setAttribute('data-trade-select-count', '1');
-      countEl.textContent = nSel + ' selected';
-      tHead.appendChild(countEl);
-      tHead.appendChild(buildTradeAction(acc.id));
-    }
+    // Select and, once records are picked, Action (with a red cancel ×)
+    // share one slot; the picked count rides on the dock (selection.js).
+    if (atrades.length) tHead.appendChild(buildTradeAction(acc.id, tradeSelectBtn));
     // Row break for the stacked header (.search-top, phones and narrow
-    // windows: layoutTradeHead in record-search.js): the selection slots and
-    // the magnifier lift onto a top row of their own above this break.
+    // windows: layoutTradeHead in record-search.js): the magnifier lifts onto
+    // a top row of its own above this break.
     var toolsBreak = document.createElement('span');
     toolsBreak.className = 'trades-head-break';
     toolsBreak.setAttribute('aria-hidden', 'true');

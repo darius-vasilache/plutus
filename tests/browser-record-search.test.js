@@ -152,9 +152,18 @@ const state = JSON.stringify({
     assert.equal(await pos(p), before, label + ': entering selection mode moves nothing');
     await p.evaluate(() => { selectedTrades = { r0: true, r1: true }; syncTradeSelectionUI(); });
     assert.equal(await pos(p), before, label + ': picking records moves nothing');
-    const shown = await p.evaluate(() => getComputedStyle(document.querySelector('.trades-head [data-trade-action-wrap]')).visibility);
-    assert.equal(shown, 'visible', label + ': Action shows once records are picked');
-    await p.click('[data-trade-select-btn]');
+    const shown = await p.evaluate(() => ({
+      action: getComputedStyle(document.querySelector('.trades-head .trade-action-face')).visibility,
+      select: getComputedStyle(document.querySelector('.trades-head .trade-select-face')).visibility,
+      tab: document.getElementById('select-tab').classList.contains('is-on'),
+      count: document.querySelector('#select-tab [data-select-tab-text]').textContent
+    }));
+    assert.deepEqual(shown, { action: 'visible', select: 'hidden', tab: true, count: '2 selected' }, label + ': picking records turns Select into Action and raises the count tab');
+    // The red × inside Action cancels the selection.
+    await p.click('[data-trade-select-cancel]');
+    const after = await p.evaluate(() => ({ mode: tradeSelectionMode, picked: Object.keys(selectedTrades).length, tab: document.getElementById('select-tab').classList.contains('is-on'), select: getComputedStyle(document.querySelector('.trades-head .trade-select-face')).visibility }));
+    assert.deepEqual(after, { mode: false, picked: 0, tab: false, select: 'visible' }, label + ': the × cancels the selection');
+    assert.equal(await pos(p), before, label + ': cancelling moves nothing');
     await p.evaluate(() => setTradeTypeFilter('btc', null));
   }
   const desk2 = await open({ viewport: { width: 1200, height: 900 } });
@@ -187,14 +196,13 @@ const state = JSON.stringify({
   await stableHeader(phone, 'phone');
   await phone.close();
 
-  // --- Narrow desktop: one row would leave the field too little room on the
-  // left (it used to open rightwards over Filter), so it stacks as on phones.
-  const narrow = await open({ viewport: { width: 760, height: 900 } });
-  assert.equal(await narrow.evaluate(() => document.querySelector('.trades-head').classList.contains('search-top')), true, 'narrow desktop: the search moves onto its own row');
+  // --- Narrow desktop: the field must never open rightwards over Filter.
+  // One row when it leaves the field room on the left, else stacked.
+  const narrow = await open({ viewport: { width: 721, height: 900 } });
   await narrow.click('.trade-search-btn');
   await narrow.waitForTimeout(450);
   s = await info(narrow);
-  assert.ok(/is-open/.test(s.cls) && !/opens-right/.test(s.cls) && s.boxW > 200, 'narrow desktop: the field opens leftwards, wide');
+  assert.ok(/is-open/.test(s.cls) && !/opens-right/.test(s.cls) && s.boxW >= 190 && s.boxRight <= s.filterLeft, 'narrow desktop: the field opens leftwards, wide, Filter visible');
   await stableHeader(narrow, 'narrow desktop');
   await narrow.close();
   const wide = await open({ viewport: { width: 1200, height: 900 } });

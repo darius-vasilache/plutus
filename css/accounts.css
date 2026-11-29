@@ -30,32 +30,61 @@
 /* Keep Select at its original position; the filter and following
    add controls remain packed against the right edge. */
 #account-detail .section-head .filter-wrap { margin-left: auto; }
-/* Trades header, fixed slots: title, Select, then the selection count +
-   Action (shown while records are selected) packed on the left; the tools
-   (search, Filter, + Ledger, + Record) packed on the right by the search's
-   auto margin. Selecting records only fills the free space between the
-   two groups, so nothing that is already on screen moves. The break is a
-   phone-only row split (css/responsive.css). */
+/* Trades header: title and the Select/Action slot packed on the left; the
+   tools (search, Filter, + Ledger, + Record) packed on the right by the
+   search's auto margin. The stacked arrangement (.search-top) is below. */
 #account-detail .section-head.trades-head { justify-content: flex-start; }
 #account-detail .section-head.trades-head [data-trade-action-wrap] { margin-left: 0; }
-/* Fixed-width count (room for "99 selected", same-width digits): Action
-   after it stays put while records are picked. */
-#account-detail .section-head.trades-head .select-count { flex: 0 0 auto; min-width: 4.6rem; font-variant-numeric: tabular-nums; }
-/* While selecting, the count + Action keep their slot even before the
-   first record is picked (invisible, not removed), so picking one never
-   reflows the row and an open search field already leaves room for them. */
-#account-detail .section-head.trades-head .is-idle { visibility: hidden; }
+/* Select/Action slot (js/ui/selection.js buildTradeAction): both faces sit
+   in one grid cell, the hidden one invisible but sized, so the slot always
+   has the wider face's width and picking records never moves the header.
+   Action carries a red cancel × inside its left end. */
+.trade-select-wrap { display: inline-grid; flex: 0 0 auto; }
+.trade-select-wrap > .trade-select-face,
+.trade-select-wrap > .trade-action-face { grid-area: 1 / 1; justify-self: start; display: flex; align-items: center; }
+.trade-select-wrap > .trade-action-face { position: relative; visibility: hidden; }
+.trade-select-wrap.has-picks > .trade-select-face { visibility: hidden; }
+.trade-select-wrap.has-picks > .trade-action-face { visibility: visible; }
+.trade-select-wrap > .trade-action-face > button[data-trade-action-btn] { padding-left: 2.95rem; }
+/* The cancel × is a red capsule filling the pill's left end edge to edge
+   (inside its 1px ring), so the two read as one split pill: red × on the
+   left, Action on the right. */
+.trade-action-face .trade-select-cancel {
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  bottom: 1px;
+  width: 2.35rem;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--red-solid);
+  color: #fff;
+  line-height: 0;
+}
+.trade-action-face .trade-select-cancel svg { display: block; }
+.trade-action-face .trade-select-cancel:hover { background: var(--red); border: 0; }
+.trade-action-face .trade-select-cancel:active { transform: none; background: #9e302d; }
+.trade-action-face .trade-select-cancel:focus-visible { outline-offset: 2px; }
+/* Desktop: the Action menu opens under the slot, aligned to its left edge
+   (phones use the bottom sheet). */
+@media (min-width: 721px) {
+  .trade-select-wrap > .filter-panel { left: 0; right: auto; }
+}
 .trades-head-break { display: none; }
 /* Stacked header (.search-top, set by layoutTradeHead in
    js/ui/record-search.js when one row leaves the search too little room to
-   open leftwards: phones, narrow windows). Row 1: the selection count +
-   Action slots and the magnifier, right-aligned, so the field opens
-   leftwards across the row. Row 2: title, Select … Filter, + Ledger,
-   + Record. Flex order lifts row 1's items; the zero-height full-width
-   break splits the rows (its height is the row spacing, so row-gap is 0). */
+   open leftwards: phones, narrow windows). Row 1: the magnifier alone,
+   right-aligned, so the field opens leftwards across the row. Row 2:
+   title, Select … Filter, + Ledger, + Record. Flex order lifts the search;
+   the zero-height full-width break splits the rows (its height is the row
+   spacing, so row-gap is 0). */
 #account-detail .section-head.trades-head.search-top { row-gap: 0; }
-#account-detail .section-head.trades-head.search-top > .select-count,
-#account-detail .section-head.trades-head.search-top > [data-trade-action-wrap],
 #account-detail .section-head.trades-head.search-top > .trade-search { order: -2; }
 #account-detail .section-head.trades-head.search-top > .trades-head-break { display: block; order: -1; flex: 0 0 100%; height: 0.6rem; }
 #account-detail .section-head.trades-head.search-top > .trade-search + .filter-wrap { margin-left: auto; }
@@ -89,7 +118,9 @@
 /* Section actions are compact pills, not full buttons */
 .section-actions > button,
 .section-head > button,
-.filter-wrap > button {
+.filter-wrap > button,
+.trade-select-face > button,
+.trade-action-face > button[data-trade-action-btn] {
   min-height: 2.25rem;
   padding: 0.3rem 0.9rem;
   border-radius: 999px;

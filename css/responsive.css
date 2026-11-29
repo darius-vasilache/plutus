@@ -257,7 +257,6 @@
   main { padding-left: 0.7rem; padding-right: 0.7rem; }
   /* Trades header row 1 (title, Select, count, Action) must fit at 320px
      with the count's reserved width, so the count text steps down. */
-  #account-detail .section-head.trades-head .select-count { font-size: 0.76rem; min-width: 4.3rem; }
   .landing-ticker { gap: 0.5rem; padding: 0.4rem 0.75rem; }
   .tick { gap: 0.3rem; }
   .tick-val { min-width: 0; }
