@@ -377,7 +377,7 @@ function priceDataSyncFlow(opts) {
     var seriesCount = Object.keys(merged.series).length;
     if (status) status.textContent = 'Price history synced (' + priceCount + ' historical prices, ' + seriesCount + ' chart series).';
     if (priceDataCacheRevision !== uploadRevision) priceDataScheduleUpload();
-    try { render(); } catch (e) { /* repaint must not affect a completed cache sync */ }
+    try { paintWhenIdle(); } catch (e) { /* repaint must not affect a completed cache sync */ }
     if (historySeriesChanged && typeof window !== 'undefined' && window.NetWorthHistory &&
         typeof window.NetWorthHistory.refresh === 'function') {
       window.NetWorthHistory.refresh();

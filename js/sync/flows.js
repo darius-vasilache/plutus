@@ -369,7 +369,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
           // Nothing local to lose (local == last sync point).
           var pulledAt = syncAdoptRemote(cfg, remotePlain);
           syncSetStatus('Pulled newer changes from ' + syncProviderLabel(cfg.provider) + '.');
-          try { render(); } catch (e) { /* ignore */ }
+          try { paintWhenIdle(); } catch (e) { /* ignore */ }
           return pulledAt;
         }, function () {
           // Drive file exists but this passphrase cannot open it: stop, do not overwrite blindly.
@@ -688,7 +688,7 @@ function syncCheckRemoteNow() {
       }
       if (pulled !== 'pulled') return done(pulled);
       try {
-        render();
+        paintWhenIdle(); // automatic pull: never wipe an edit in progress
       } catch (e2) { /* ignore */ }
       syncSetStatus('Pulled newer changes from ' + syncProviderLabel(cfg.provider) + '.');
       return done('pulled');

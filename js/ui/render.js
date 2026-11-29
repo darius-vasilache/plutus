@@ -3,6 +3,8 @@
 // refreshPrices() fetches live prices then repaints (and schedules the next
 // refresh, see schedulePriceRefresh); refreshDisplayRates()
 // fills missing historical FX / execution prices, then repaints once.
+// Repaints that land on their own (not from a user action) go through
+// paintWhenIdle() so they never wipe a selection or an open editor.
 
 // Generation guard: rapid fiat switches (or a slow first paint racing init's
 // fetch) can leave two refreshes in flight; without a guard the STALE one may
@@ -117,7 +119,7 @@ function refreshPrices() {
   });
   if (!syms.length) {
     priceLoading = {};
-    render();
+    paintWhenIdle();
     if (priceAutoTimer) { try { clearTimeout(priceAutoTimer); } catch (e) { /* ignore */ } priceAutoTimer = null; }
     return Promise.resolve({});
   }
@@ -141,7 +143,7 @@ function refreshPrices() {
   loadingSyms.forEach(function (s) {
     if (!priceLoading[s]) { priceLoading[s] = true; loadingTouched = true; }
   });
-  if (loadingTouched) render();
+  if (loadingTouched) paintWhenIdle();
   earlyCryptoPaint(syms, kinds, mainNow, isCurrent);
   return refreshAllPrices(syms, mainNow, kinds).then(function (out) {
     if (!isCurrent()) return out; // stale: newer refresh owns livePrices + paint
@@ -158,7 +160,7 @@ function refreshPrices() {
     var actionable = missing.filter(isActionable);
     if (!actionable.length) {
       clearPriceBanner();
-      render();
+      paintWhenIdle();
       schedulePriceRefresh(false);
       return out;
     }
@@ -192,7 +194,7 @@ function refreshPrices() {
       } else {
         clearPriceBanner();
       }
-      render();
+      paintWhenIdle();
       schedulePriceRefresh(actionableStill.length > 0);
       return out;
     });
@@ -231,11 +233,12 @@ function earlyCryptoPaint(syms, kinds, mainNow, isCurrent) {
       delete priceLoading[s];
       changed = true;
     });
-    if (changed) render();
+    if (changed) paintWhenIdle();
   }, function () { /* the full run reports */ });
 }
 
 function render() {
+  idlePaintSatisfied(); // this full paint covers any waiting background one
   var st;
   try {
     st = loadState();
@@ -308,16 +311,18 @@ function refreshDisplayRates(st) {
         }
       } catch (e) { /* the warning never breaks render */ }
       if (!changed) return;
-      var s2;
-      try {
-        s2 = loadState();
-      } catch (e) { return; }
-      if (!s2 || !s2.settings) return;
-      renderAccounts(s2);
-      try { renderHeroAlloc(s2); } catch (e) { /* ignore */ }
-      syncTopbar(s2);
-      route();
-      try { syncInfoDots(); } catch (e) { /* ignore */ }
+      paintWhenIdle(function () {
+        var s2;
+        try {
+          s2 = loadState();
+        } catch (e) { return; }
+        if (!s2 || !s2.settings) return;
+        renderAccounts(s2);
+        try { renderHeroAlloc(s2); } catch (e) { /* ignore */ }
+        syncTopbar(s2);
+        route();
+        try { syncInfoDots(); } catch (e) { /* ignore */ }
+      });
     }, function () { /* offline: keep current paint */ });
   } catch (e) { /* ignore */ }
 }

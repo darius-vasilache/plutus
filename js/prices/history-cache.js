@@ -104,7 +104,7 @@ function histRetryLater(key) {
             saveHistCache();
           } catch (e) { /* ignore */ }
           try { delete histFailKeys[key]; } catch (e) { /* ignore */ }
-          try { render(); } catch (e) { /* ignore */ }
+          try { paintWhenIdle(); } catch (e) { /* ignore */ }
         } else { histNoteFail(key); }
       }, function () { delete histInflight[key]; histNoteFail(key); });
     } catch (e) { /* ignore */ }
