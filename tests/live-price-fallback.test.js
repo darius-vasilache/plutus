@@ -363,15 +363,33 @@ async function main() {
   const silverBatch = await silverOnly.refreshAllPrices(['XAG'], 'USD', { XAG: 'commodity' });
   assert.equal(silverBatch.XAG, 51.25, 'silver continues to use its own spot quote, never PAXG/XAUT');
 
+  // No spot feed: the gold tokens, priced by the crypto venues (here only
+  // Kraken answers, and only for XAUT).
   const krakenGold = createApp(url => {
-    if (url.includes('pair=PAXGUSD')) return Promise.resolve({ ok: false, status: 451 });
-    if (url.includes('pair=XAUTUSD')) {
+    if (url.startsWith('https://api.kraken.com/0/public/Ticker?pair=') && url.includes(',XAUTUSD,')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ error: [], result: { XAUTUSD: { c: ['4021.75'] } } }) });
     }
     throw new Error('Unexpected request: ' + url);
   });
   const goldBatch = await krakenGold.refreshAllPrices(['XAU'], 'USD', { XAU: 'commodity' });
   assert.equal(goldBatch.XAU, 4021.75, 'XAU uses XAUT/USD when PAXG/USD is unavailable');
+  const spotOverToken = createApp(url => {
+    if (url.includes('api.gold-api.com/price/XAU')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ price: 4030 }) });
+    if (url.startsWith('https://api.kraken.com/0/public/Ticker?pair=')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ error: [], result: { XAUTUSD: { c: ['4021.75'] } } }) });
+    }
+    return Promise.resolve({ ok: false, status: 451 });
+  });
+  assert.equal((await spotOverToken.refreshAllPrices(['XAU'], 'USD', { XAU: 'commodity' })).XAU, 4030,
+    'a spot feed wins over gold-backed tokens');
+  const xausSilver = createApp(url => {
+    if (url.includes('xaus.com/api/v1/spot')) return Promise.resolve({ ok: true, json: () => Promise.resolve({
+      spot_usd_oz: 4012.5, silver_usd_oz: 51.5, data_state: { status: 'fresh', age_seconds: 5 }
+    }) });
+    return Promise.resolve({ ok: false, status: 451 });
+  });
+  assert.equal((await xausSilver.refreshAllPrices(['XAG'], 'USD', { XAG: 'commodity' })).XAG, 51.5,
+    'silver falls back to XAUS spot silver when Gold-API is unreachable');
 
   const historyApp = createApp(() => Promise.reject(new Error('unexpected network request')));
   const historyEnd = Date.now();

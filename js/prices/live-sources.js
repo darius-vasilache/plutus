@@ -64,6 +64,26 @@ function fetchXausSpotUsd(fetchImpl) {
   }).then(null, function () { return null; });
 }
 
+// XAUS spot silver (silver_usd_oz) under the same freshness contract as its
+// gold quote. Resolves a positive USD price per troy ounce or null.
+function fetchXausSilverUsd(fetchImpl) {
+  var f = fetchImpl || ((typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null);
+  if (!f) return Promise.resolve(null);
+  return fetchWithTimeout(f, 'https://xaus.com/api/v1/spot', 7000).then(function (res) {
+    if (!res || !res.ok) throw new Error('xaus-http-' + (res && res.status));
+    return res.json();
+  }).then(function (data) {
+    var stateData = data && data.data_state;
+    var state = stateData && String(stateData.status || '').toLowerCase();
+    if (state === 'stale') {
+      var age = Number(stateData.age_seconds);
+      if (!isFinite(age) || age < 0 || age > 300) return null;
+    } else if (state && state !== 'fresh') return null;
+    var p = Number(data && data.silver_usd_oz);
+    return (isFinite(p) && p > 0) ? p : null;
+  }).then(null, function () { return null; });
+}
+
 // Energy futures via Yahoo (same proxy chain as stocks): WTI/Brent/gas
 // have no key-free spot API; front-month futures track them closely.
 // Units stay native (USD per barrel), converted via ECB like everything else.
@@ -227,6 +247,23 @@ function fetchWithTimeout(fetchImpl, url, ms) {
   });
 }
 
+// Every URL at once; the first in list order that answers ok + JSON wins
+// (a later URL is used only once every earlier one has failed). For live
+// quotes, where one dead relay must not add its whole timeout to the wait.
+function fetchPreferredJson(urls, fetchImpl, timeoutMs) {
+  var answers = urls.map(function (url) {
+    return fetchWithTimeout(fetchImpl, url, timeoutMs).then(function (res) {
+      if (!res || !res.ok) throw new Error('proxy-http-' + (res && res.status));
+      return res.json();
+    }).then(function (data) { return { data: data }; }, function () { return null; });
+  });
+  function pick(i) {
+    if (i >= answers.length) return Promise.reject(new Error('no-source'));
+    return answers[i].then(function (a) { return a ? a.data : pick(i + 1); });
+  }
+  return pick(0);
+}
+
 function fetchFirstJson(urls, fetchImpl, timeoutMs) {
   function next(i) {
     if (i >= urls.length) return Promise.reject(new Error('no-source'));
@@ -336,7 +373,7 @@ function fetchBatchCnbc(syms, fetchImpl) {
     list.map(function (t) { return encodeURIComponent(t); }).join('|') +
     '&requestMethod=quick&noform=1&partnerId=2&fund=1&exthrs=1&output=json';
   try {
-    return fetchWithTimeout(f, url).then(function (res) {
+    return fetchWithTimeout(f, url, 6000).then(function (res) {
       if (!res || !res.ok) throw new Error('cnbc-http-' + (res && res.status));
       return res.json();
     }).then(function (data) {
@@ -397,7 +434,7 @@ function fetchStockYahoo(sym, cur, fetchImpl) {
   if (!f) return Promise.resolve(null);
   var yq = yahooSymbol(sym);
   if (!yq) return stooq();
-  return fetchFirstJson(yahooProxyUrls(yq, 'interval=1d&range=5d'), f, 7000).then(function (data) {
+  return fetchPreferredJson(yahooProxyUrls(yq, 'interval=1d&range=5d'), f, 5000).then(function (data) {
     var q = parseYahooQuote(data);
     if (!q) throw new Error('no-quote');
     return convertStockQuote(sym, q.price, q.currency, cur);
@@ -497,6 +534,13 @@ function fetchStockPrice(symbol, vs) {
     return fetchStockYahoo(sym, cur, capturedFetch);
   }).then(function (price) {
     if (isFinite(Number(price)) && Number(price) > 0) return Number(price);
+    // Every official source failed: tokenized shares on crypto exchanges.
+    return fetchStockTokenPrices([sym]).then(function (usd) {
+      var u = Number(usd[sym]);
+      return (isFinite(u) && u > 0) ? convertStockQuote(sym, u, 'USD', cur) : null;
+    });
+  }).then(function (price) {
+    if (isFinite(Number(price)) && Number(price) > 0) return Number(price);
     return cachedOrNull();
   }, function () { return cachedOrNull(); });
 }
@@ -552,7 +596,7 @@ function fetchCommodityPrice(symbol, vs) {
   }
   // Energy futures via Yahoo (same proxy chain as stocks).
   function viaEnergy(ySym) {
-    return fetchFirstJson(yahooProxyUrls(ySym, 'interval=1d&range=5d'), capturedFetch, 7000).then(function (data) {
+    return fetchPreferredJson(yahooProxyUrls(ySym, 'interval=1d&range=5d'), capturedFetch, 7000).then(function (data) {
       var q = parseYahooQuote(data);
       if (!q) throw new Error('no-quote');
       return bridged(q.price, q.currency);
@@ -562,48 +606,51 @@ function fetchCommodityPrice(symbol, vs) {
   // XAUUSD chart endpoint. Stooq's legacy quote endpoint is known to return
   // 404, so it is deliberately not treated as a meaningful metals fallback.
   function viaYahooMetal() {
-    return fetchFirstJson(yahooProxyUrls('XAUUSD=X', 'interval=1d&range=5d'), capturedFetch, 7000).then(function (data) {
+    return fetchPreferredJson(yahooProxyUrls('XAUUSD=X', 'interval=1d&range=5d'), capturedFetch, 7000).then(function (data) {
       var q = parseYahooQuote(data);
       if (!q) throw new Error('no-metal-quote');
       return bridged(q.price, q.currency || 'USD');
     }).then(null, function () { return cachedOrNull(); });
   }
+  // Gold-backed tokens (PAXG, XAUT) priced by the multi-venue crypto
+  // consensus, in USD: a market price for gold wherever a crypto price
+  // loads. They trade around the clock a few tenths away from spot, so they
+  // stand in only when no spot feed answers.
+  function viaGoldTokens() {
+    return fetchCryptoConsensus(['PAXG', 'XAUT'], 'USD').then(function (res) {
+      var votes = [];
+      ['PAXG', 'XAUT'].forEach(function (t, i) {
+        var p = Number(res && res.prices && res.prices[t]);
+        if (isFinite(p) && p > 0) votes.push({ p: p, rank: i, label: t });
+      });
+      var c = consensusPrice(votes);
+      return c ? c.price : null;
+    }, function () { return null; });
+  }
   if (sym === 'XAU') {
-    // XAUS is a documented, open-CORS spot feed with an explicit freshness
-    // contract. Prefer actual spot over token-market proxies; only fall back
-    // to PAXG/XAUT exchange prices and Gold-API when the spot feed misses.
+    // Spot first: XAUS (documented, open-CORS, explicit freshness), then
+    // Gold-API; then the gold tokens; then Yahoo's XAUUSD chart.
     return fetchXausSpotUsd(capturedFetch).then(function (spotUsd) {
+      if (isFinite(Number(spotUsd)) && Number(spotUsd) > 0) return spotUsd;
+      return fetchGoldApiUsd('XAU', capturedFetch);
+    }).then(function (spotUsd) {
       if (isFinite(Number(spotUsd)) && Number(spotUsd) > 0) return bridged(spotUsd, 'USD');
-      return Promise.all([
-        fetchKrakenPairUsd('PAXGUSD', capturedFetch),
-        fetchKrakenPairUsd('XAUTUSD', capturedFetch),
-        fetchGoldApiUsd('XAU', capturedFetch)
-      ]).then(function (prices) {
-        for (var i = 0; i < prices.length; i++) {
-          var usd = Number(prices[i]);
-          if (isFinite(usd) && usd > 0) return bridged(usd, 'USD');
-        }
+      return viaGoldTokens().then(function (usd) {
+        if (isFinite(Number(usd)) && Number(usd) > 0) return bridged(usd, 'USD');
         return viaYahooMetal();
       });
-    }).then(null, function () {
-      return Promise.all([
-        fetchKrakenPairUsd('PAXGUSD', capturedFetch),
-        fetchKrakenPairUsd('XAUTUSD', capturedFetch),
-        fetchGoldApiUsd('XAU', capturedFetch)
-      ]).then(function (prices) {
-        for (var i = 0; i < prices.length; i++) {
-          var usd = Number(prices[i]);
-          if (isFinite(usd) && usd > 0) return bridged(usd, 'USD');
-        }
-        return viaYahooMetal();
-      });
-    });
+    }).then(null, function () { return cachedOrNull(); });
   }
   // Other precious metals and copper must never use a gold-backed token quote.
   if (goldApiSymbol(sym)) {
     return fetchGoldApiUsd(sym, capturedFetch).then(function (usd) {
       if (isFinite(Number(usd)) && Number(usd) > 0) return bridged(usd, 'USD');
-      return viaStooq();
+      // Silver: XAUS publishes its own spot silver as well.
+      if (sym !== 'XAG') return viaStooq();
+      return fetchXausSilverUsd(capturedFetch).then(function (ag) {
+        if (isFinite(Number(ag)) && Number(ag) > 0) return bridged(ag, 'USD');
+        return viaStooq();
+      });
     });
   }
   if (Object.prototype.hasOwnProperty.call(YAHOO_COMMODITY_MAP, sym)) return viaEnergy(YAHOO_COMMODITY_MAP[sym]);

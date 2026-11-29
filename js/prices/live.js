@@ -3,6 +3,7 @@
 // (batch). Both shapes are established contracts — extend, don't reshape.
 
 var lastPriceErrors = {}; // sym -> short reason for the latest refreshAllPrices run (feeds the error-details popup)
+var STOCK_TOKEN_HEDGE_MS = 2500;
 
 function cachedFreshPrice(sym, cur) {
   var key = priceCacheKey(sym, cur);
@@ -232,19 +233,46 @@ function refreshAllPricesCore(symbols, vs, kinds) {
             if (isFinite(Number(price)) && Number(price) > 0) {
               out[sym] = Number(price);
               delete errors[sym];
-              return;
-            }
-            var cachedStock = cachedPriceOf(priceCache[priceCacheKey('STOCK:' + sym, cur)]);
-            if (cachedStock !== null) {
-              out[sym] = cachedStock;
-              delete errors[sym];
-            } else {
-              out[sym] = null;
-              errors[sym] = 'stock feed unreachable — try a manual override in Settings';
             }
           });
         });
-        return Promise.all(per).then(function () { /* mapped into out/errors above */ });
+        // Hedge: when the official sources are still busy after a few
+        // seconds (dead relays waiting out their timeouts), the token
+        // markets are asked meanwhile, so a fallback costs no extra wait.
+        var tokenHedge = null;
+        var hedgeTimer = setTimeout(function () {
+          var open = missing.filter(function (sym) { return !(isFinite(Number(out[sym])) && Number(out[sym]) > 0); });
+          if (open.length) tokenHedge = fetchStockTokenPrices(open);
+        }, STOCK_TOKEN_HEDGE_MS);
+        if (hedgeTimer && typeof hedgeTimer.unref === 'function') { try { hedgeTimer.unref(); } catch (e) { /* ignore */ } }
+        return Promise.all(per).then(function () {
+          try { clearTimeout(hedgeTimer); } catch (e) { /* ignore */ }
+          // Every official source missed: tokenized shares on crypto
+          // exchanges, then a recent cached price, else unknown.
+          var still = missing.filter(function (sym) { return !(isFinite(Number(out[sym])) && Number(out[sym]) > 0); });
+          if (!still.length) return;
+          return (tokenHedge || fetchStockTokenPrices(still)).then(function (usd) {
+            return Promise.all(still.map(function (sym) {
+              var u = Number(usd[sym]);
+              var conv = (isFinite(u) && u > 0) ? convertStockQuote(sym, u, 'USD', cur) : Promise.resolve(null);
+              return conv.then(function (price) {
+                if (isFinite(Number(price)) && Number(price) > 0) {
+                  out[sym] = Number(price);
+                  delete errors[sym];
+                  return;
+                }
+                var cachedStock = cachedPriceOf(priceCache[priceCacheKey('STOCK:' + sym, cur)]);
+                if (cachedStock !== null) {
+                  out[sym] = cachedStock;
+                  delete errors[sym];
+                } else {
+                  out[sym] = null;
+                  errors[sym] = 'stock feed unreachable — try a manual override in Settings';
+                }
+              });
+            }));
+          });
+        });
       });
     }));
   }
