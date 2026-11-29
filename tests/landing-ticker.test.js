@@ -151,7 +151,7 @@ async function main() {
   {
     const { app, pills } = createApp(url => {
       if (url.includes('api.coingecko.com')) return json({ bitcoin: { usd: 90000 } });
-      if (url.includes('api.kraken.com/0/public/Ticker?pair=PAXGUSD')) {
+      if (url.startsWith('https://api.kraken.com/0/public/Ticker?pair=') && url.includes(',PAXGUSD,')) {
         return json({ error: [], result: { PAXGUSD: { c: ['4015.25'] } } });
       }
       if (url.includes('api.backed.fi/api/v2/public/assets/SPCXx/price-data')) {

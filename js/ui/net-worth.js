@@ -425,7 +425,8 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
     }
     function fetchCoinbaseSeries() {
       if (COINBASE_SYMBOLS.indexOf(sym) === -1) return Promise.reject(new Error('long-range market data unavailable'));
-      var fiat = currency === 'EUR' || currency === 'GBP' ? currency : 'USD';
+      // USD books: the chart converts them at the official fixing of each day.
+      var fiat = 'USD';
       var chunkDays = 280;
       var chunks = [];
       var cursor = queryStart;
@@ -519,9 +520,11 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
     }
     function completeCryptoHistory() {
       var combined = null;
-      var coinGeckoCurrencies = currency === 'USD' ? ['USD'] : [currency, 'USD'];
-      var yahooCurrencies = currency === 'EUR' || currency === 'GBP'
-        ? [currency, 'USD'] : ['USD'];
+      // Market data in USD only: every point reaches the display fiat at the
+      // official (ECB-first) fixing of its day, never at a data provider's
+      // own exchange rate.
+      var coinGeckoCurrencies = ['USD'];
+      var yahooCurrencies = ['USD'];
       var providers = [];
       var preferStaticArchive = end - start > 7 * 86400000;
       // Long-range charts use Plutus' independently collected archive first.

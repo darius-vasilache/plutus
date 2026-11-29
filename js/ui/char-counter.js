@@ -2,6 +2,9 @@
 // Character counter for capped text fields, in the style of a post composer:
 // a ring fills as the text grows; near the cap it enlarges and shows how many
 // characters are left, amber first, red once the cap is reached.
+// The counter also enforces the cap: maxlength alone is not enough, because
+// phone keyboards that compose words (predictions, autocorrect) and script
+// writes bypass it, which let the text run past a counter showing 0.
 
 var CHAR_COUNTER_WARN = 20;
 
@@ -48,7 +51,30 @@ function attachCharCounter(input, max) {
   live.setAttribute('aria-live', 'polite');
   box.appendChild(live);
 
+  // Drops whatever runs past the cap at the caret (what was just entered),
+  // keeping the text after it. Never splits a surrogate pair: an emoji that
+  // does not fit is dropped whole.
+  function clamp() {
+    var v = String(input.value == null ? '' : input.value);
+    var over = v.length - cap;
+    if (over <= 0) return;
+    var end = typeof input.selectionEnd === 'number' ? input.selectionEnd : v.length;
+    if (end < over || end > v.length) end = v.length;
+    var start = end - over;
+    var c = v.charCodeAt(start - 1);
+    if (start > 0 && c >= 0xD800 && c <= 0xDBFF) start--;
+    input.value = v.slice(0, start) + v.slice(end);
+    try { input.setSelectionRange(start, start); } catch (e) { /* ignore */ }
+  }
+
+  // Mid-composition the IME owns the text; rewriting it there breaks the
+  // keyboard, so the cap is applied as soon as the word is committed.
+  var composing = false;
+  input.addEventListener('compositionstart', function () { composing = true; });
+  input.addEventListener('compositionend', function () { composing = false; clamp(); update(); });
+
   function update() {
+    if (!composing) clamp();
     var len = String(input.value == null ? '' : input.value).length;
     var left = cap - len;
     var state = left <= 0 ? 'full' : (left <= CHAR_COUNTER_WARN ? 'warn' : 'ok');

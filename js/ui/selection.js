@@ -83,10 +83,12 @@ function syncTradeSelectionUI() {
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-trade-select-count]'), function (count) {
       count.textContent = n + ' selected';
-      count.hidden = !(tradeSelectionMode && n > 0);
+      // Kept in place but invisible while nothing is picked (css/accounts.css):
+      // the header slot never collapses, so picking records never reflows it.
+      if (count.classList) count.classList.toggle('is-idle', !(tradeSelectionMode && n > 0));
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-trade-action-wrap]'), function (awrap) {
-      awrap.hidden = !(tradeSelectionMode && n > 0);
+      if (awrap.classList) awrap.classList.toggle('is-idle', !(tradeSelectionMode && n > 0));
     });
   } catch (e) { /* ignore */ }
 }
@@ -304,7 +306,8 @@ function buildTradeAction(accId) {
   wrap.className = 'filter-wrap';
   wrap.setAttribute('data-trade-action-wrap', '1');
   var n = selectedTradeCount();
-  wrap.hidden = !(tradeSelectionMode && n > 0);
+  // Invisible (not removed) while nothing is picked: see syncTradeSelectionUI.
+  if (!(tradeSelectionMode && n > 0)) wrap.className += ' is-idle';
   var btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'ghost';

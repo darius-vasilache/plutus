@@ -1,13 +1,12 @@
 'use strict';
 // Asset symbol maps shared by the live and historical price sources.
 //
-// Live crypto prices come from CoinGecko simple/price with exchange fallbacks.
-// Resolution order per symbol: (1) manual override from live
-// loadState().priceOverrides (wins, no network), (2) CoinGecko
-// simple/price for mapped symbols with a 60s in-memory cache,
-// (3) null for unknown tickers or failed fetches (last cached price
-// is returned when available). Never throws to the UI — failures
-// resolve to cached-or-null. The UI reads them via refreshAllPrices.
+// Live crypto prices: resolution order per symbol: (1) manual override from
+// live loadState().priceOverrides (wins, no network), (2) a 60s in-memory
+// cache, (3) the multi-venue consensus for mapped symbols (CoinGecko by the
+// id below, plus the exchanges in js/prices/venues.js), (4) a cached price
+// from the last 15 minutes, else null for unknown tickers or failed fetches.
+// Never throws to the UI. The UI reads them via refreshAllPrices.
 
 var SYMBOL_MAP = {
   BTC: 'bitcoin',
@@ -41,7 +40,7 @@ var SYMBOL_MAP = {
   TIA: 'celestia',
   PEPE: 'pepe',
   SHIB: 'shiba-inu',
-  TON: 'toncoin',
+  TON: 'the-open-network',
   ICP: 'internet-computer',
   FIL: 'filecoin',
   ETC: 'ethereum-classic',
@@ -51,7 +50,7 @@ var SYMBOL_MAP = {
   FET: 'fetch-ai',
   KAS: 'kaspa',
   MNT: 'mantle',
-  STX: 'stacks',
+  STX: 'blockstack',
   MKR: 'maker',
   AAVE: 'aave',
   CRV: 'curve-dao-token',
@@ -69,7 +68,7 @@ var SYMBOL_MAP = {
   EOS: 'eos',
   KSM: 'kusama',
   ALGO: 'algorand',
-  THETA: 'theta-network',
+  THETA: 'theta-token',
   FTM: 'fantom',
   CELO: 'celo',
   KAVA: 'kava',

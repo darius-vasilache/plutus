@@ -127,6 +127,9 @@ function route() {
   // The pinned-corner caps lift for pills that wrapped under the buttons:
   // needs a fresh measurement after every layout change.
   try { syncTradeHeadRows(); } catch (e) { /* ignore */ }
+  // Open record-search fields size to the header they just landed in, and a
+  // field that had focus before the rebuild gets it (and its caret) back.
+  try { syncTradeSearch(); } catch (e) { /* ignore */ }
   syncTradeFab();
 }
 

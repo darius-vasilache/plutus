@@ -150,6 +150,10 @@ function renderAccountDetail(st, id) {
       fifoLinks = fifoLinksFor(lotsAll);
     } catch (e) { fifoLinks = { byBuy: {}, byClose: {} }; }
   }
+  // A focused record search is rebuilt below: remember it so focus and the
+  // caret come back after the paint (syncTradeSearch).
+  captureTradeSearchFocus(host, acc.id);
+  tradeSearchRepaint = null;
   host.innerHTML = '';
   var head = document.createElement('div');
   head.className = 'account-head detail-head';
@@ -490,6 +494,27 @@ function renderAccountDetail(st, id) {
       else { tradeSelectionMode = true; render(); }
     });
     if (atrades.length) tHead.appendChild(tradeSelectBtn);
+    // Selection count + Action sit right after Select. Their slot is always
+    // there (invisible until records are picked), so entering selection mode
+    // or picking records never shifts the tools or resizes an open search.
+    if (atrades.length) {
+      var nSel = tradeSelectionMode ? selectedTradeCount() : 0;
+      var countEl = document.createElement('span');
+      countEl.className = 'muted select-count' + (nSel === 0 ? ' is-idle' : '');
+      countEl.setAttribute('data-trade-select-count', '1');
+      countEl.textContent = nSel + ' selected';
+      tHead.appendChild(countEl);
+      tHead.appendChild(buildTradeAction(acc.id));
+    }
+    // Phones: the tools below start a second row from the first paint (a
+    // zero-height full-width break), instead of wrapping one by one when a
+    // click makes the row longer.
+    var toolsBreak = document.createElement('span');
+    toolsBreak.className = 'trades-head-break';
+    toolsBreak.setAttribute('aria-hidden', 'true');
+    tHead.appendChild(toolsBreak);
+    // Search sits left of Filter: a magnifier that slides out into a field.
+    tHead.appendChild(buildTradeSearch(acc));
     tHead.appendChild(buildTradeTypeFilter(acc, atrades));
     // Bootstrap: standalone asset accounts with nothing labeled yet get
     // their + Ledger here (filter … + Ledger … + Record); once the Ledgers
@@ -509,17 +534,14 @@ function renderAccountDetail(st, id) {
       }
     }
     tHead.appendChild(tAdd);
-    if (tradeSelectionMode) {
-      var nSel = selectedTradeCount();
-      var countEl = document.createElement('span');
-      countEl.className = 'muted select-count';
-      countEl.setAttribute('data-trade-select-count', '1');
-      countEl.textContent = nSel + ' selected';
-      countEl.hidden = nSel === 0;
-      tHead.appendChild(countEl);
-      tHead.appendChild(buildTradeAction(acc.id));
-    }
   host.appendChild(tHead);
+    // The record list (cards + bottom bar) lives in its own box so the
+    // record search can repaint just the list while the reader types: the
+    // header, and the focused search field in it, stay untouched.
+    var listHost = document.createElement('div');
+    listHost.className = 'trade-list';
+    listHost.setAttribute('data-trade-list', acc.id);
+    host.appendChild(listHost);
     var nameById = function (aid) { var a = accountById(st, aid); return a ? a.name : ''; };
     var accKind = (acc && typeof acc.kind === 'string') ? acc.kind : undefined;
     // Paged records: sort once, then build DOM only for the visible slice.
@@ -543,96 +565,119 @@ function renderAccountDetail(st, id) {
       return 0; // stable: same-date records keep their store order
     }));
     var fullSorted = filterTradesByDateRange(allSorted, dateFilter);
-    var sortedTrades = filterTradesByType(fullSorted, typeFilter);
-    var tradeTotal = sortedTrades.length;
-    var tradePageCount = tradePageCountFor(tradeTotal);
-    var tradePage = tradePageGet(acc.id, tradeTotal);
-    var tradeStart = tradePage * tradePageSize;
-    var tradeEnd = Math.min(tradeStart + tradePageSize, tradeTotal);
-    // Bottom bar, always on one line: range + pager + per-page selector.
-    // The bar renders after the records (always at the bottom, even with a
-    // single page); only the pager numbers hide when everything fits.
-    var bottomBar = document.createElement('div');
-    bottomBar.className = 'trade-bottom-bar';
-    bottomBar.setAttribute('data-trade-bottom', '1');
-    var rangeEl = document.createElement('span');
-    rangeEl.className = 'muted trade-range';
-    rangeEl.setAttribute('data-trade-range', '1');
-    rangeEl.textContent = tradeTotal
-      ? 'Showing ' + (tradeStart + 1) + '–' + tradeEnd + ' of ' + tradeTotal
-      : 'No records match this filter';
-    bottomBar.appendChild(rangeEl);
-    if (tradePageCount > 1) bottomBar.appendChild(buildTradePager(acc.id, tradeTotal, tradePageCount, tradePage));
-    var perWrap = document.createElement('label');
-    perWrap.className = 'per-page';
-    var perTxt = document.createElement('span');
-    perTxt.className = 'muted';
-    perTxt.textContent = 'Per page';
-    perWrap.appendChild(perTxt);
-    var perSel = document.createElement('select');
-    perSel.setAttribute('data-trade-per-page', '1');
-    perSel.setAttribute('aria-label', 'Records per page');
-    TRADE_PAGE_SIZES.forEach(function (n) {
-      var o = document.createElement('option');
-      o.value = String(n);
-      o.textContent = String(n);
-      if (n === tradePageSize) o.selected = true;
-      perSel.appendChild(o);
-    });
-    perSel.addEventListener('change', function () {
-      tradePageSizeSet(perSel.value);
-      tradePageSetFor(acc.id, 0, tradeTotal);
-      render();
-    });
-    perWrap.appendChild(perSel);
-    bottomBar.appendChild(perWrap);
-    var frag = (typeof document.createDocumentFragment === 'function')
-      ? document.createDocumentFragment()
-      : null;
-    // Linked-record jumps: same-page targets scroll + flash in place, while
-    // off-page (paged-out) targets jump to their page first, then flash.
-    var flashTradeCard = function (el) {
-      // Phones: open first, then scroll — a lot-link jump should reveal the
-      // record's facts, not flash a collapsed stub. (setTradeCardOpen runs the
-      // ⓘ gate itself; desktop is untouched.)
-      try { if (isMobileView()) setTradeCardOpen(el, true); } catch (e) { /* ignore */ }
-      try {
-        if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
-      } catch (e) { /* ignore */ }
-      try {
-        el.classList.add('flash');
-        setTimeout(function () { try { el.classList.remove('flash'); } catch (e4) { /* ignore */ } }, 1600);
-      } catch (e5) { /* ignore */ }
-    };
-    var gotoTrade = function (id) {
-      if (typeof id !== 'string' || id === '') return;
-      var target = null;
-      try {
-        var cards = host.querySelectorAll('[data-trade]');
-        for (var i = 0; i < cards.length; i++) {
-          if (cards[i].getAttribute('data-trade') === id) { target = cards[i]; break; }
+    var typedSorted = filterTradesByType(fullSorted, typeFilter);
+    var paintTradeList = function () {
+      listHost.innerHTML = '';
+      var searchQuery = tradeSearchQueryFor(acc.id);
+      var sortedTrades = filterTradesBySearch(typedSorted, searchQuery, nameById);
+      var tradeTotal = sortedTrades.length;
+      var tradePageCount = tradePageCountFor(tradeTotal);
+      var tradePage = tradePageGet(acc.id, tradeTotal);
+      var tradeStart = tradePage * tradePageSize;
+      var tradeEnd = Math.min(tradeStart + tradePageSize, tradeTotal);
+      // Bottom bar, always on one line: range + pager + per-page selector.
+      // The bar renders after the records (always at the bottom, even with a
+      // single page); only the pager numbers hide when everything fits.
+      var bottomBar = document.createElement('div');
+      bottomBar.className = 'trade-bottom-bar';
+      bottomBar.setAttribute('data-trade-bottom', '1');
+      var rangeEl = document.createElement('span');
+      rangeEl.className = 'muted trade-range';
+      rangeEl.setAttribute('data-trade-range', '1');
+      rangeEl.textContent = tradeTotal
+        ? 'Showing ' + (tradeStart + 1) + '–' + tradeEnd + ' of ' + tradeTotal
+        : (searchQuery.trim() !== '' ? 'No records match this search' : 'No records match this filter');
+      bottomBar.appendChild(rangeEl);
+      if (tradePageCount > 1) bottomBar.appendChild(buildTradePager(acc.id, tradeTotal, tradePageCount, tradePage));
+      var perWrap = document.createElement('label');
+      perWrap.className = 'per-page';
+      var perTxt = document.createElement('span');
+      perTxt.className = 'muted';
+      perTxt.textContent = 'Per page';
+      perWrap.appendChild(perTxt);
+      var perSel = document.createElement('select');
+      perSel.setAttribute('data-trade-per-page', '1');
+      perSel.setAttribute('aria-label', 'Records per page');
+      TRADE_PAGE_SIZES.forEach(function (n) {
+        var o = document.createElement('option');
+        o.value = String(n);
+        o.textContent = String(n);
+        if (n === tradePageSize) o.selected = true;
+        perSel.appendChild(o);
+      });
+      perSel.addEventListener('change', function () {
+        tradePageSizeSet(perSel.value);
+        tradePageSetFor(acc.id, 0, tradeTotal);
+        render();
+      });
+      perWrap.appendChild(perSel);
+      bottomBar.appendChild(perWrap);
+      var frag = (typeof document.createDocumentFragment === 'function')
+        ? document.createDocumentFragment()
+        : null;
+      // Linked-record jumps: same-page targets scroll + flash in place, while
+      // off-page (paged-out) targets jump to their page first, then flash.
+      var flashTradeCard = function (el) {
+        // Phones: open first, then scroll — a lot-link jump should reveal the
+        // record's facts, not flash a collapsed stub. (setTradeCardOpen runs the
+        // ⓘ gate itself; desktop is untouched.)
+        try { if (isMobileView()) setTradeCardOpen(el, true); } catch (e) { /* ignore */ }
+        try {
+          if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+        } catch (e) { /* ignore */ }
+        try {
+          el.classList.add('flash');
+          setTimeout(function () { try { el.classList.remove('flash'); } catch (e4) { /* ignore */ } }, 1600);
+        } catch (e5) { /* ignore */ }
+      };
+      var gotoTrade = function (id) {
+        if (typeof id !== 'string' || id === '') return;
+        var target = null;
+        try {
+          var cards = host.querySelectorAll('[data-trade]');
+          for (var i = 0; i < cards.length; i++) {
+            if (cards[i].getAttribute('data-trade') === id) { target = cards[i]; break; }
+          }
+        } catch (e) { target = null; }
+        if (target) { flashTradeCard(target); return; }
+        var idx = -1;
+        for (var k = 0; k < sortedTrades.length; k++) {
+          if (sortedTrades[k] && sortedTrades[k].id === id) { idx = k; break; }
         }
-      } catch (e) { target = null; }
-      if (target) { flashTradeCard(target); return; }
-      var idx = -1;
-      for (var k = 0; k < sortedTrades.length; k++) {
-        if (sortedTrades[k] && sortedTrades[k].id === id) { idx = k; break; }
-      }
-      if (idx < 0) {
-        // Not in the filtered view: clear both filters so lot-link jumps land.
-        var fullIdx = -1;
-        for (var k2 = 0; k2 < allSorted.length; k2++) {
-          if (allSorted[k2] && allSorted[k2].id === id) { fullIdx = k2; break; }
+        if (idx < 0) {
+          // Not in the filtered view: clear both filters so lot-link jumps land.
+          var fullIdx = -1;
+          for (var k2 = 0; k2 < allSorted.length; k2++) {
+            if (allSorted[k2] && allSorted[k2].id === id) { fullIdx = k2; break; }
+          }
+          if (fullIdx < 0) return;
+          delete tradeDateFilterByAccount[acc.id];
+          delete tradeDateDraftByAccount[acc.id];
+          try { delete tradeSearchByAccount[acc.id]; } catch (eS) { /* ignore */ }
+          setTradeTypeFilter(acc.id, null);
+          var fullPage = Math.floor(fullIdx / tradePageSize);
+          if (fullPage !== 0) {
+            tradePageSetFor(acc.id, fullPage, allSorted.length);
+            render();
+          }
+          try {
+            setTimeout(function () {
+              var el = null;
+              try {
+                var cs = document.querySelectorAll('#account-detail [data-trade]');
+                for (var j = 0; j < cs.length; j++) {
+                  if (cs[j].getAttribute('data-trade') === id) { el = cs[j]; break; }
+                }
+              } catch (e2b) { el = null; }
+              if (el) flashTradeCard(el);
+            }, 60);
+          } catch (e3b) { /* ignore */ }
+          return;
         }
-        if (fullIdx < 0) return;
-        delete tradeDateFilterByAccount[acc.id];
-        delete tradeDateDraftByAccount[acc.id];
-        setTradeTypeFilter(acc.id, null);
-        var fullPage = Math.floor(fullIdx / tradePageSize);
-        if (fullPage !== 0) {
-          tradePageSetFor(acc.id, fullPage, allSorted.length);
-          render();
-        }
+        var pg = Math.floor(idx / tradePageSize);
+        if (pg === tradePage) return;
+        tradePageSetFor(acc.id, pg, tradeTotal);
+        render();
         try {
           setTimeout(function () {
             var el = null;
@@ -641,39 +686,24 @@ function renderAccountDetail(st, id) {
               for (var j = 0; j < cs.length; j++) {
                 if (cs[j].getAttribute('data-trade') === id) { el = cs[j]; break; }
               }
-            } catch (e2b) { el = null; }
+            } catch (e2) { el = null; }
             if (el) flashTradeCard(el);
           }, 60);
-        } catch (e3b) { /* ignore */ }
-        return;
+        } catch (e3) { /* ignore */ }
+      };
+      var fifoCtx = (method === 'fifo')
+        ? { links: fifoLinks, byId: tradeById, main: main, go: gotoTrade }
+        : null;
+      for (var ti = tradeStart; ti < tradeEnd; ti++) {
+        var tb = tradeBlock(sortedTrades[ti], main, nameById, accKind, fifoCtx, swapInfo, scopeIds);
+        if (frag) frag.appendChild(tb);
+        else listHost.appendChild(tb);
       }
-      var pg = Math.floor(idx / tradePageSize);
-      if (pg === tradePage) return;
-      tradePageSetFor(acc.id, pg, tradeTotal);
-      render();
-      try {
-        setTimeout(function () {
-          var el = null;
-          try {
-            var cs = document.querySelectorAll('#account-detail [data-trade]');
-            for (var j = 0; j < cs.length; j++) {
-              if (cs[j].getAttribute('data-trade') === id) { el = cs[j]; break; }
-            }
-          } catch (e2) { el = null; }
-          if (el) flashTradeCard(el);
-        }, 60);
-      } catch (e3) { /* ignore */ }
+      if (frag) listHost.appendChild(frag);
+      listHost.appendChild(bottomBar);
     };
-    var fifoCtx = (method === 'fifo')
-      ? { links: fifoLinks, byId: tradeById, main: main, go: gotoTrade }
-      : null;
-    for (var ti = tradeStart; ti < tradeEnd; ti++) {
-      var tb = tradeBlock(sortedTrades[ti], main, nameById, accKind, fifoCtx, swapInfo, scopeIds);
-      if (frag) frag.appendChild(tb);
-      else host.appendChild(tb);
-    }
-    if (frag) host.appendChild(frag);
-    host.appendChild(bottomBar);
+    paintTradeList();
+    tradeSearchRepaint = { id: acc.id, fn: paintTradeList };
     // Record reordering lives on the always-visible grip (like account
     // cards); wireTradeDnD wires the host listeners once, later calls no-op.
     // The open account is stamped on the host so the one-time listeners know

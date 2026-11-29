@@ -134,8 +134,8 @@ const usdcValuation = C.currentDebtValuation([btcOwnerUsdcDebt], 'USD', {}, valu
 assert.equal(usdcValuation.value, 1000, 'USDC crypto debt converts at USD parity even when external quote is offline');
 const usdcSingleVal = C.debtPositionValuation(btcOwnerUsdcDebt.debtPositions[0], 'USD', {}, valuationAt);
 assert.equal(usdcSingleVal.value, 1000, 'debtPositionValuation computes single position value');
-assert.ok(C.KRAKEN_LIVE_SYMBOLS.indexOf('USDC') !== -1, 'Kraken live symbols cover USDC');
-assert.ok(C.KRAKEN_LIVE_SYMBOLS.indexOf('USDT') !== -1, 'Kraken live symbols cover USDT');
+assert.ok(C.liveVenuesFor('USDC').indexOf('Kraken') !== -1, 'Kraken live quotes cover USDC');
+assert.ok(C.liveVenuesFor('USDT').indexOf('Kraken') !== -1, 'Kraken live quotes cover USDT');
 assert.ok(/Live crypto quote/i.test(C.describeDebtAsset('crypto', 'USDC')), 'describeDebtAsset detects USDC crypto');
 assert.ok(/ECB exchange rate/i.test(C.describeDebtAsset('cash', 'USD')), 'describeDebtAsset detects USD fiat');
 assert.equal(C.debtAssetTickerExample('crypto', { kind: 'crypto', ticker: 'BTC' }), 'BTC', 'uses account ticker when kinds match');

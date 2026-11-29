@@ -53,14 +53,13 @@ async function main() {
     if (url.includes('api.kraken.com') || url.includes('api.exchange.coinbase.com')) {
       return Promise.resolve({ ok: false, status: 451 });
     }
-    if (url === 'https://api.binance.com/api/v3/ticker/price') {
+    if (url.startsWith('https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI&symbols=')) {
       binanceRequests++;
       return Promise.resolve({
         ok: true,
         json: () => Promise.resolve([
-          { symbol: 'ADAUSDT', price: '0.5' },
-          { symbol: 'BNBUSD', price: '610' },
-          { symbol: 'BNBUSDT', price: '609' }
+          { symbol: 'ADAUSDT', lastPrice: '0.5', closeTime: Date.now() },
+          { symbol: 'BNBUSDT', lastPrice: '610', closeTime: Date.now() }
         ])
       });
     }
@@ -72,7 +71,7 @@ async function main() {
   ]);
   assert.equal(concurrentPrices[0].ADA, 0.5);
   assert.equal(concurrentPrices[1].BNB, 610);
-  assert.equal(binanceRequests, 1, 'concurrent fallbacks share one ticker-list request');
+  assert.equal(binanceRequests, 1, 'concurrent runs share one Binance ticker request');
   assert.equal(await blockedCoinGecko.fetchLivePrice('ADA', 'USD', 'crypto'), 0.5);
 
   function mismatchedXmrFeed(url) {
@@ -135,10 +134,10 @@ async function main() {
     if (url.includes('api.kraken.com') || url.includes('api.exchange.coinbase.com')) {
       return Promise.resolve({ ok: false, status: 451 });
     }
-    if (url === 'https://api.binance.com/api/v3/ticker/price') {
+    if (url.startsWith('https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI&symbols=')) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve([{ symbol: 'BTCUSD', price: '65000' }])
+        json: () => Promise.resolve([{ symbol: 'BTCUSDT', lastPrice: '65000', closeTime: Date.now() }])
       });
     }
     if (url.includes('api.frankfurter.dev')) return Promise.resolve({ ok: false, status: 451 });
@@ -243,10 +242,7 @@ async function main() {
     }
     return Promise.resolve({
       ok: true,
-      json: () => Promise.resolve([
-        { symbol: 'BTCUSD', price: '65000' },
-        { symbol: 'BTCUSDT', price: '64900' }
-      ])
+      json: () => Promise.resolve([{ symbol: 'BTCUSDT', lastPrice: '65000', closeTime: Date.now() }])
     });
   });
   const emptyBatchPrice = await emptyCoinGecko.refreshAllPrices(['BTC'], 'USD', { BTC: 'crypto' });
@@ -261,35 +257,42 @@ async function main() {
   const missingPrice = await missingPair.refreshAllPrices(['KAS'], 'USD', { KAS: 'crypto' });
   assert.equal(missingPrice.KAS, null, 'missing exchange quotes stay unknown rather than becoming zero');
 
-  let lazyBinanceRequests = 0;
-  const krakenAnswers = createApp(url => {
-    if (url.includes('api.coingecko.com')) return Promise.resolve({ ok: false, status: 429 });
-    if (url.includes('api.kraken.com')) {
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({ result: { XXBTZUSD: { c: ['65100'] } } }) });
+  // Three agreeing tier-1 venues settle a price: tier-2 venues are not asked.
+  let tier2Requests = 0;
+  const quorumInTier1 = createApp(url => {
+    if (url.includes('api.coingecko.com')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ bitcoin: { usd: 65050 } }) });
     }
-    if (url.includes('api.exchange.coinbase.com')) return Promise.resolve({ ok: false, status: 451 });
-    if (url.includes('api.binance.com')) lazyBinanceRequests++;
+    if (url.includes('api.kraken.com')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ error: [], result: { XXBTZUSD: { c: ['65100'] } } }) });
+    }
+    if (url.startsWith('https://api.coinbase.com/v2/exchange-rates')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: { currency: 'USD', rates: { BTC: String(1 / 65000) } } }) });
+    }
+    if (url.includes('coins.llama.fi') || url.includes('binance')) return Promise.resolve({ ok: false, status: 451 });
+    tier2Requests++;
     return Promise.resolve({ ok: false, status: 451 });
   });
-  assert.equal((await krakenAnswers.refreshAllPrices(['BTC'], 'USD', { BTC: 'crypto' })).BTC, 65100);
-  assert.equal(lazyBinanceRequests, 0, 'Binance is not contacted when Kraken already answered');
+  const quorumPrice = (await quorumInTier1.refreshAllPrices(['BTC'], 'USD', { BTC: 'crypto' })).BTC;
+  assert.equal(quorumPrice, 65050, 'three agreeing venues give their median');
+  assert.equal(tier2Requests, 0, 'tier-2 venues are not contacted when tier 1 already agrees');
 
   let reusedTickerRequests = 0;
   const reusedTicker = createApp(url => {
     if (url.includes('api.coingecko.com')) return Promise.resolve({ ok: false, status: 429 });
-    if (url.includes('api.binance.com')) {
+    if (url.includes('binance')) {
       reusedTickerRequests++;
       return Promise.resolve({ ok: true, json: () => Promise.resolve([{ symbol: 'MATICUSDT', price: '0.4' }]) });
     }
     return Promise.resolve({ ok: false, status: 451 });
   });
-  assert.equal(reusedTicker.BINANCE_LIVE_SYMBOLS.includes('MATIC'), false);
+  assert.equal(reusedTicker.venueHasSymbol('binance', 'MATIC'), false);
   assert.equal((await reusedTicker.refreshAllPrices(['MATIC'], 'USD', { MATIC: 'crypto' })).MATIC, null,
     'a renamed or migrated ticker is never priced from a same-named Binance pair');
   assert.equal(reusedTickerRequests, 0, 'non-whitelisted tickers do not cost a Binance request');
   const mappedTickers = Object.keys(reusedTicker.SYMBOL_MAP);
-  reusedTicker.BINANCE_LIVE_SYMBOLS.forEach(symbol => assert(mappedTickers.includes(symbol),
-    symbol + ' must have a verified SYMBOL_MAP entry before it can use a live exchange fallback'));
+  Object.keys(reusedTicker.VENUE_SYMBOLS).forEach(venue => reusedTicker.venueSymbolList(venue).forEach(symbol =>
+    assert(mappedTickers.includes(symbol), venue + ' ' + symbol + ' must have a verified SYMBOL_MAP entry before a venue may price it')));
 
   // Independent stock and gold pricing: Backed reference -> Kraken xStocks,
   // and Kraken's gold-backed spot markets, with no Yahoo/CNBC proxy required.
@@ -360,15 +363,33 @@ async function main() {
   const silverBatch = await silverOnly.refreshAllPrices(['XAG'], 'USD', { XAG: 'commodity' });
   assert.equal(silverBatch.XAG, 51.25, 'silver continues to use its own spot quote, never PAXG/XAUT');
 
+  // No spot feed: the gold tokens, priced by the crypto venues (here only
+  // Kraken answers, and only for XAUT).
   const krakenGold = createApp(url => {
-    if (url.includes('pair=PAXGUSD')) return Promise.resolve({ ok: false, status: 451 });
-    if (url.includes('pair=XAUTUSD')) {
+    if (url.startsWith('https://api.kraken.com/0/public/Ticker?pair=') && url.includes(',XAUTUSD,')) {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ error: [], result: { XAUTUSD: { c: ['4021.75'] } } }) });
     }
     throw new Error('Unexpected request: ' + url);
   });
   const goldBatch = await krakenGold.refreshAllPrices(['XAU'], 'USD', { XAU: 'commodity' });
   assert.equal(goldBatch.XAU, 4021.75, 'XAU uses XAUT/USD when PAXG/USD is unavailable');
+  const spotOverToken = createApp(url => {
+    if (url.includes('api.gold-api.com/price/XAU')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ price: 4030 }) });
+    if (url.startsWith('https://api.kraken.com/0/public/Ticker?pair=')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ error: [], result: { XAUTUSD: { c: ['4021.75'] } } }) });
+    }
+    return Promise.resolve({ ok: false, status: 451 });
+  });
+  assert.equal((await spotOverToken.refreshAllPrices(['XAU'], 'USD', { XAU: 'commodity' })).XAU, 4030,
+    'a spot feed wins over gold-backed tokens');
+  const xausSilver = createApp(url => {
+    if (url.includes('xaus.com/api/v1/spot')) return Promise.resolve({ ok: true, json: () => Promise.resolve({
+      spot_usd_oz: 4012.5, silver_usd_oz: 51.5, data_state: { status: 'fresh', age_seconds: 5 }
+    }) });
+    return Promise.resolve({ ok: false, status: 451 });
+  });
+  assert.equal((await xausSilver.refreshAllPrices(['XAG'], 'USD', { XAG: 'commodity' })).XAG, 51.5,
+    'silver falls back to XAUS spot silver when Gold-API is unreachable');
 
   const historyApp = createApp(() => Promise.reject(new Error('unexpected network request')));
   const historyEnd = Date.now();
