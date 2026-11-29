@@ -5,7 +5,8 @@
 // render), Escape clears then folds it. The Trades header never reflows
 // after a click: opening the search, applying a filter, entering selection
 // mode and picking records leave every control where it was, on desktop and
-// on phones (where the tools sit on their own second row from the start).
+// on phones / narrow windows (where the magnifier sits on its own top row and
+// title + Select share the row below with the tools).
 // Network blocked; all figures are invented.
 const http = require('node:http');
 const fs = require('node:fs');
@@ -168,13 +169,14 @@ const state = JSON.stringify({
   const headLeft = await phone.evaluate(() => document.querySelector('.trades-head').getBoundingClientRect().left);
   assert.ok(/is-open/.test(s.cls), 'phone: opens');
   assert.ok(Math.abs(s.boxRight - s.boxW - headLeft) < 2, 'phone: the field spans its row from the start to the magnifier');
-  assert.ok(s.boxRight <= s.filterLeft, 'phone: Filter stays visible');
+  assert.ok(!/opens-right/.test(s.cls), 'phone: the field opens leftwards');
   const rows = await phone.evaluate(() => {
     const t = document.querySelector('.trades-head [data-trade-select-btn]').getBoundingClientRect();
     const f = document.querySelector('.trades-head [data-filter-btn]').getBoundingClientRect();
-    return f.top >= t.bottom;
+    const b = document.querySelector('.trade-search-box').getBoundingClientRect();
+    return { stacked: document.querySelector('.trades-head').classList.contains('search-top'), sameRow: Math.abs((t.top + t.bottom) - (f.top + f.bottom)) < 2, searchAbove: b.bottom <= f.top };
   });
-  assert.equal(rows, true, 'phone: the tools sit on their own row below title + Select');
+  assert.deepEqual(rows, { stacked: true, sameRow: true, searchAbove: true }, 'phone: the search has its own top row; title + Select share the row with Filter / + Ledger');
   await phone.keyboard.type('sell');
   await phone.waitForTimeout(300);
   await phone.mouse.click(5, 820);
@@ -184,6 +186,20 @@ const state = JSON.stringify({
   assert.equal((await listed(phone)).length, 6);
   await stableHeader(phone, 'phone');
   await phone.close();
+
+  // --- Narrow desktop: one row would leave the field too little room on the
+  // left (it used to open rightwards over Filter), so it stacks as on phones.
+  const narrow = await open({ viewport: { width: 760, height: 900 } });
+  assert.equal(await narrow.evaluate(() => document.querySelector('.trades-head').classList.contains('search-top')), true, 'narrow desktop: the search moves onto its own row');
+  await narrow.click('.trade-search-btn');
+  await narrow.waitForTimeout(450);
+  s = await info(narrow);
+  assert.ok(/is-open/.test(s.cls) && !/opens-right/.test(s.cls) && s.boxW > 200, 'narrow desktop: the field opens leftwards, wide');
+  await stableHeader(narrow, 'narrow desktop');
+  await narrow.close();
+  const wide = await open({ viewport: { width: 1200, height: 900 } });
+  assert.equal(await wide.evaluate(() => document.querySelector('.trades-head').classList.contains('search-top')), false, 'desktop: one row when the field has room on the left');
+  await wide.close();
 
   assert.deepEqual(errors, [], 'no page errors');
   await browser.close();

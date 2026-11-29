@@ -506,9 +506,9 @@ function renderAccountDetail(st, id) {
       tHead.appendChild(countEl);
       tHead.appendChild(buildTradeAction(acc.id));
     }
-    // Phones: the tools below start a second row from the first paint (a
-    // zero-height full-width break), instead of wrapping one by one when a
-    // click makes the row longer.
+    // Row break for the stacked header (.search-top, phones and narrow
+    // windows: layoutTradeHead in record-search.js): the selection slots and
+    // the magnifier lift onto a top row of their own above this break.
     var toolsBreak = document.createElement('span');
     toolsBreak.className = 'trades-head-break';
     toolsBreak.setAttribute('aria-hidden', 'true');

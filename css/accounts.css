@@ -46,6 +46,24 @@
    reflows the row and an open search field already leaves room for them. */
 #account-detail .section-head.trades-head .is-idle { visibility: hidden; }
 .trades-head-break { display: none; }
+/* Stacked header (.search-top, set by layoutTradeHead in
+   js/ui/record-search.js when one row leaves the search too little room to
+   open leftwards: phones, narrow windows). Row 1: the selection count +
+   Action slots and the magnifier, right-aligned, so the field opens
+   leftwards across the row. Row 2: title, Select … Filter, + Ledger,
+   + Record. Flex order lifts row 1's items; the zero-height full-width
+   break splits the rows (its height is the row spacing, so row-gap is 0). */
+#account-detail .section-head.trades-head.search-top { row-gap: 0; }
+#account-detail .section-head.trades-head.search-top > .select-count,
+#account-detail .section-head.trades-head.search-top > [data-trade-action-wrap],
+#account-detail .section-head.trades-head.search-top > .trade-search { order: -2; }
+#account-detail .section-head.trades-head.search-top > .trades-head-break { display: block; order: -1; flex: 0 0 100%; height: 0.6rem; }
+#account-detail .section-head.trades-head.search-top > .trade-search + .filter-wrap { margin-left: auto; }
+/* The narrowest phones (320px): a tighter gap keeps title, Select, Filter
+   and + Ledger on one row. */
+@media (max-width: 340px) {
+  #account-detail .section-head.trades-head.search-top { column-gap: 0.4rem; }
+}
 /* Keep Filter / + Ledger / + Record spacing compact in both selection modes.
    Desktop only: the 1rem header gap less 0.35rem gives the pills an even
    ~10px, which is the phone header's own gap already, so phones keep it. */
