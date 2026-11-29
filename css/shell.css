@@ -223,7 +223,8 @@ body:has(#view-home:not([hidden])) #nav-home { color: var(--text); background: v
 /* A modal owns the screen */
 body.modal-open #dock { display: none; }
 
-/* Phone dock as one glass surface (js/ui/dock-tab.js): the dock's glass,
+/* Floating dock (below 1024px, phones and tablets) as one glass surface
+   (js/ui/dock-tab.js): the dock's glass,
    border and shadow ring move onto .dock-surface (clipped to the pill, plus
    the picked-count tab when it shows) and .dock-outline (one SVG stroke
    along that outline), so dock and tab are a single material with no seam.
@@ -231,7 +232,7 @@ body.modal-open #dock { display: none; }
    own glass (no .has-shape) and the tab is not drawn. */
 #dock .dock-surface,
 #dock .dock-outline { display: none; }
-@media (max-width: 720px) {
+@media (max-width: 1023px) {
   #dock.has-shape {
     background: none;
     border-color: transparent;
@@ -256,8 +257,8 @@ body.modal-open #dock { display: none; }
   .dock-outline-ring { fill: none; stroke: rgba(255, 255, 255, 0.05); stroke-width: 1; }
 }
 
-/* Picked-records count (js/ui/selection.js syncSelectTab). Phones: only the
-   text lives here; the tab's shape is part of the dock's surface (above).
+/* Picked-records count (js/ui/selection.js syncSelectTab). Below 1024px
+   only the text lives here; the tab's shape is part of the dock's surface (above).
    The box sits on the dock's top border and clips there; the text slides up
    out of it while dock-tab.js grows the tab around it, same duration and
    curve. Centred by auto margins at its own width. */
@@ -288,17 +289,22 @@ body.modal-open #dock { display: none; }
   #select-tab .select-tab-in { transition: none; }
 }
 /* Room below the last record while the tab adds to the dock's height. */
-@media (max-width: 720px) {
+@media (max-width: 1023px) {
   body:has(#select-tab.is-on) main { padding-bottom: 9rem; }
 }
-/* Wider screens: the dock holds only icons (or is the desktop rail), too
-   narrow to carry a tab, so the count is its own glass pill that rises from
-   below: just above the dock on tablets, at the bottom centre of the page
-   beside the desktop rail. */
-@media (min-width: 721px) {
+/* Desktop (>= 1024px): Home and Settings live in the side rail and there is
+   no floating dock, so the count is its own glass pill rising from below at
+   the bottom centre of the content column (fixed: the rail drops its glass,
+   so it is no containing block). */
+@media (min-width: 1024px) {
   #dock:not(.has-shape) #select-tab { display: block; }
   #select-tab {
-    bottom: calc(100% + 0.55rem);
+    position: fixed;
+    right: auto;
+    margin: 0;
+    transform: translateX(-50%);
+    left: calc(var(--rail) + (100vw - var(--rail)) / 2);
+    bottom: calc(1.4rem + env(safe-area-inset-bottom));
     padding: 0;
     overflow: visible;
   }
@@ -379,20 +385,14 @@ body.modal-open #dock { display: none; }
   }
   #dock .dock-label { display: inline; }
   body.modal-open #dock { display: flex; }
-  /* The rail is top-anchored and drops its glass (no containing block), so
-     the count pill is fixed to the bottom centre of the content column. */
-  #select-tab {
-    position: fixed;
-    right: auto;
-    margin: 0;
-    transform: translateX(-50%);
-    left: calc(var(--rail) + (100vw - var(--rail)) / 2);
-    bottom: calc(1.4rem + env(safe-area-inset-bottom));
-  }
 }
 
-/* One entry point per width: the Trades header carries "+ Record" above 720px,
-   so the dock's Add record only exists where that button is hidden. */
-@media (min-width: 721px) {
+/* One entry point per width. Below 1024px (phones and tablets) the
+   floating dock carries Add record, so the Trades header's "+ Record" is
+   hidden; with the desktop rail (no floating dock) the header owns it. */
+@media (max-width: 1023px) {
+  #account-detail .t-add { display: none; }
+}
+@media (min-width: 1024px) {
   #fab-trade { display: none !important; }
 }

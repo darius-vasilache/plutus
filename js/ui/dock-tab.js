@@ -8,8 +8,8 @@
 // pill, rounded top corners), with the border drawn as one SVG stroke along
 // that same outline. When nothing is picked the outline is the plain pill.
 // The tab's height and width animate here; the count text slides with it
-// (#select-tab, css/shell.css). Phones only (<= 720px): wider screens keep
-// the dock's own CSS glass and show the count as a separate pill.
+// (#select-tab, css/shell.css). Floating dock only (< 1024px, phones and
+// tablets); the desktop side rail shows the count as a separate pill.
 
 var DOCK_TAB_FLARE = 12;   // concave flare radius where the tab meets the pill
 var DOCK_TAB_CORNER = 14;  // tab's top corner radius
@@ -53,7 +53,7 @@ function dockShapeInit() {
 }
 
 function dockShapeOnPhone() {
-  try { return !!(window.matchMedia && window.matchMedia('(max-width: 720px)').matches); } catch (e) { return false; }
+  try { return !!(window.matchMedia && window.matchMedia('(max-width: 1023px)').matches); } catch (e) { return false; }
 }
 
 // Outline of pill + tab in the surface's own space: the pill is W x H with

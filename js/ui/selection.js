@@ -88,9 +88,9 @@ function syncTradeSelectionUI() {
   syncSelectTab();
 }
 
-// The picked-records count lives on a tab rising from the top of the dock
-// (phones; its shape is drawn by js/ui/dock-tab.js), a pill above the dock
-// (tablets) or a floating pill at the bottom of the page (desktop rail), so it stays in view while the reader scrolls and picks. Shown only
+// The picked-records count lives on a tab rising from the top of the
+// floating dock (below 1024px; its shape is drawn by js/ui/dock-tab.js) or
+// on a floating pill at the bottom of the page (desktop rail), so it stays in view while the reader scrolls and picks. Shown only
 // on an account page, in selection mode, with at least one record picked.
 function syncSelectTab() {
   try {
