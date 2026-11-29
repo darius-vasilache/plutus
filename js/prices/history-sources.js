@@ -60,10 +60,12 @@ function fetchHistoricalCryptoPrice(symbol, dateStr, vs) {
     return res.json();
   }, function () { throw new Error('price-unreachable'); }).then(function (data) {
     var cp = data && data.market_data && data.market_data.current_price;
-    var p = cp ? Number(cp[curLow]) : NaN;
-    if (isFinite(p) && p > 0) { histDiagClear(sym, day10, cur); return p; }
-    // Bridge unsupported vs via the USD pivot + HISTORICAL ECB USD->main.
-    if (curLow !== 'usd') {
+    // The USD price, converted at the official fixing of that day: never
+    // CoinGecko's own price in another fiat (its own exchange rate).
+    if (curLow === 'usd') {
+      var p = cp ? Number(cp.usd) : NaN;
+      if (isFinite(p) && p > 0) { histDiagClear(sym, day10, cur); return p; }
+    } else {
       var pu = cp ? Number(cp.usd) : NaN;
       if (isFinite(pu) && pu > 0) {
         return fetchEcbRate(dateStr.slice(0, 10), 'USD', cur).then(function (r) {
@@ -135,8 +137,8 @@ function fetchArchiveHistory(sym, dateStr, vs) {
 }
 
 // Third source for crypto history when the first two fail or omit the fiat:
-// Kraken public OHLC, daily close (no key, CORS-enabled). Majors only;
-// USD/EUR direct, other fiats via the USD pivot + historical ECB.
+// Kraken public OHLC, daily close (no key, CORS-enabled). Majors only; the
+// USD close, converted at the official (ECB-first) fixing of that day.
 var KRAKEN_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'DOT', 'LTC', 'BCH'];
 function fetchKrakenHistory(sym, dateStr, vs) {
   var s = String(sym || '').trim().toUpperCase();
@@ -146,7 +148,8 @@ function fetchKrakenHistory(sym, dateStr, vs) {
     if (KRAKEN_SYMBOLS.indexOf(s) === -1) histDiagNote(s, day, c, 'Kraken: asset not covered');
     return Promise.resolve(null);
   }
-  var fiat = (c === 'EUR') ? 'EUR' : 'USD';
+  // USD books only; other fiats at the official fixing of that day.
+  var fiat = 'USD';
   var start = Math.floor(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))) / 1000);
   if (!isFinite(start) || start <= 0) return Promise.resolve(null);
   var url = 'https://api.kraken.com/0/public/OHLC?pair=' + encodeURIComponent(s + fiat) +
@@ -233,9 +236,8 @@ function fetchStooqCryptoHistory(sym, dateStr, vs) {
 }
 
 // Coinbase Exchange public candles, daily granularity (no key, CORS-enabled).
-// Primary history source (tried first): majors with USD/EUR/GBP books;
-// other fiats via USD + historical ECB. Majors with USD/EUR/GBP
-// books; other fiats via USD + historical ECB.
+// Primary history source (tried first): majors' USD books, converted at
+// the official (ECB-first) fixing of that day.
 var COINBASE_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'DOT', 'LTC', 'BCH'];
 function fetchCoinbaseHistory(sym, dateStr, vs) {
   var s = String(sym || '').trim().toUpperCase();
@@ -245,7 +247,8 @@ function fetchCoinbaseHistory(sym, dateStr, vs) {
     if (COINBASE_SYMBOLS.indexOf(s) === -1) histDiagNote(s, day, c, 'Coinbase: asset not covered');
     return Promise.resolve(null);
   }
-  var fiat = (c === 'EUR' || c === 'GBP') ? c : 'USD';
+  // USD books only; other fiats at the official fixing of that day.
+  var fiat = 'USD';
   var start = Math.floor(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))) / 1000);
   if (!isFinite(start) || start <= 0) return Promise.resolve(null);
   var url = 'https://api.exchange.coinbase.com/products/' + encodeURIComponent(s + '-' + fiat) +
