@@ -1,6 +1,7 @@
 'use strict';
 // Render loop: render() repaints everything from stored state;
-// refreshPrices() fetches live prices then repaints; refreshDisplayRates()
+// refreshPrices() fetches live prices then repaints (and schedules the next
+// refresh, see schedulePriceRefresh); refreshDisplayRates()
 // fills missing historical FX / execution prices, then repaints once.
 
 // Generation guard: rapid fiat switches (or a slow first paint racing init's
@@ -11,7 +12,72 @@
 // livePrices, banner, or repaint — anything older is quietly discarded.
 var priceReqGen = 0;
 
+// Prices keep themselves current and heal on their own:
+// - a refresh that leaves live-priced symbols unknown schedules another one
+//   on a backoff (PRICE_HEAL_DELAYS_MS), so the banner's promise that
+//   numbers fill in automatically holds even after every source failed;
+// - a successful one schedules the next in PRICE_REFRESH_EVERY_MS while the
+//   tab is visible, so a page left open never shows an old price as live;
+// - coming back online, or back to a tab whose prices are older than
+//   PRICE_VISIBLE_STALE_MS, refreshes at once.
+// One timer at a time; a hidden tab schedules nothing.
+var PRICE_HEAL_DELAYS_MS = [15000, 30000, 60000, 120000, 300000];
+var PRICE_REFRESH_EVERY_MS = 5 * 60000;
+var PRICE_VISIBLE_STALE_MS = 60000;
+var priceAutoTimer = null;
+var priceHealStep = 0;
+var pricesStillMissing = false; // the last settled refresh left a live price unknown
+var lastPriceRefreshAt = 0;
+
+function pricePageHidden() {
+  try { return typeof document !== 'undefined' && !!document.hidden; } catch (e) { return false; }
+}
+
+function schedulePriceRefresh(stillMissing) {
+  if (priceAutoTimer) { try { clearTimeout(priceAutoTimer); } catch (e) { /* ignore */ } priceAutoTimer = null; }
+  pricesStillMissing = !!stillMissing;
+  if (pricePageHidden()) return; // becoming visible refreshes (see startPriceAutoRefresh)
+  var delay;
+  if (stillMissing) {
+    delay = PRICE_HEAL_DELAYS_MS[Math.min(priceHealStep, PRICE_HEAL_DELAYS_MS.length - 1)];
+    priceHealStep++;
+  } else {
+    priceHealStep = 0;
+    delay = PRICE_REFRESH_EVERY_MS;
+  }
+  priceAutoTimer = setTimeout(function () {
+    priceAutoTimer = null;
+    if (pricePageHidden()) return;
+    try { refreshPrices(); } catch (e) { /* the next trigger retries */ }
+  }, delay);
+  if (priceAutoTimer && typeof priceAutoTimer.unref === 'function') { try { priceAutoTimer.unref(); } catch (e) { /* ignore */ } }
+}
+
+var priceAutoWired = false;
+function startPriceAutoRefresh() {
+  if (priceAutoWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  priceAutoWired = true;
+  window.addEventListener('online', function () {
+    priceHealStep = 0;
+    try { refreshPrices(); } catch (e) { /* ignore */ }
+  });
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', function () {
+      if (pricePageHidden()) {
+        if (priceAutoTimer) { try { clearTimeout(priceAutoTimer); } catch (e) { /* ignore */ } priceAutoTimer = null; }
+        return;
+      }
+      if (Date.now() - lastPriceRefreshAt > PRICE_VISIBLE_STALE_MS || pricesStillMissing) {
+        try { refreshPrices(); } catch (e) { /* ignore */ }
+      } else {
+        schedulePriceRefresh(false);
+      }
+    });
+  }
+}
+
 function refreshPrices() {
+  lastPriceRefreshAt = Date.now();
   var st = loadState();
   var mainNow = st.settings.mainCurrency;
   // One entry per price identity (see "Price identity"): the bare ticker, or
@@ -52,6 +118,7 @@ function refreshPrices() {
   if (!syms.length) {
     priceLoading = {};
     render();
+    if (priceAutoTimer) { try { clearTimeout(priceAutoTimer); } catch (e) { /* ignore */ } priceAutoTimer = null; }
     return Promise.resolve({});
   }
   var gen = ++priceReqGen;
@@ -75,6 +142,7 @@ function refreshPrices() {
     if (!priceLoading[s]) { priceLoading[s] = true; loadingTouched = true; }
   });
   if (loadingTouched) render();
+  earlyCryptoPaint(syms, kinds, mainNow, isCurrent);
   return refreshAllPrices(syms, mainNow, kinds).then(function (out) {
     if (!isCurrent()) return out; // stale: newer refresh owns livePrices + paint
     Object.keys(out).forEach(function (k) {
@@ -91,6 +159,7 @@ function refreshPrices() {
     if (!actionable.length) {
       clearPriceBanner();
       render();
+      schedulePriceRefresh(false);
       return out;
     }
     // One gentle retry for transient failures (e.g. CoinGecko 429) before
@@ -124,9 +193,46 @@ function refreshPrices() {
         clearPriceBanner();
       }
       render();
+      schedulePriceRefresh(actionableStill.length > 0);
       return out;
     });
   });
+}
+
+// Crypto settles in about a second; stock feeds can take several more when
+// their relays are slow. With stocks in the portfolio, paint the crypto
+// prices as soon as their consensus lands instead of waiting for the whole
+// batch. Venue answers are shared with the full run (no extra requests), and
+// the full run still owns errors and the banner.
+function earlyCryptoPaint(syms, kinds, mainNow, isCurrent) {
+  var hasStock = syms.some(function (s) {
+    var kp = splitPriceKey(String(s).toUpperCase());
+    var k = kp ? kp.kind : kinds[s];
+    return typeof k === 'string' && k.toLowerCase() === 'stock';
+  });
+  if (!hasStock) return;
+  var list = syms.filter(function (s) {
+    if (splitPriceKey(String(s).toUpperCase())) return false;
+    var k = kinds[s];
+    if (k && String(k).toLowerCase() !== 'crypto') return false;
+    if (!SYMBOL_MAP[s]) return false;
+    try { if (priceOverrideEntry(s, k) !== null) return false; } catch (e) { return false; }
+    return true;
+  });
+  if (!list.length) return;
+  fetchCryptoConsensus(list, mainNow).then(function (res) {
+    if (!isCurrent()) return;
+    var changed = false;
+    list.forEach(function (s) {
+      var p = Number(res && res.prices && res.prices[s]);
+      if (!isFinite(p) || p <= 0) return;
+      priceCache[priceCacheKey(s, mainNow)] = { price: p, at: Date.now() };
+      livePrices[s] = p;
+      delete priceLoading[s];
+      changed = true;
+    });
+    if (changed) render();
+  }, function () { /* the full run reports */ });
 }
 
 function render() {

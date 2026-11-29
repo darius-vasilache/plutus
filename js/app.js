@@ -93,6 +93,7 @@ function init() {
   if (typeof window.finishStartupLoader === 'function') window.finishStartupLoader();
   try { announceStorageRecovery(); } catch (e) { /* the notice never breaks boot */ }
   refreshPrices();
+  try { startPriceAutoRefresh(); } catch (e) { /* prices still refresh on every action */ }
   try { syncCheckOnLoad(); } catch (e) { /* the check never breaks boot */ }
   try {
     syncWatchStart();
