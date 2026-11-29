@@ -153,6 +153,13 @@ there makes Netlify redeploy automatically (see Repositories and branches).
 - New price APIs need a `SYMBOL_MAP` entry (verified against CoinGecko),
   a `connect-src` host in the `index.html` CSP, and a manual-override
   fallback path.
+- Live crypto prices are a consensus of many venues (`js/prices/venues.js`,
+  `js/prices/consensus.js`). A ticker goes into a venue's `VENUE_SYMBOLS`
+  list only after that venue's market was checked against the CoinGecko
+  price of the `SYMBOL_MAP` id (within 1%): a same-named ticker on another
+  venue can be another asset (Coinbase's MNT is the Mongolian tugrik). Quotes
+  with a timestamp older than 30 minutes, and cached prices older than 15
+  minutes, never count as live.
 
 ## UX rules established with the owner
 - Home stays minimal: totals + account cards only; details live in account

@@ -13,90 +13,11 @@ function cachedFreshPrice(sym, cur) {
   return null;
 }
 
-// One CoinGecko request for many symbols (ids=csv, vs=main[,usd]). Per-coin
-// requests tripped the free-tier rate limit and caused the intermittent
-// "unreachable" errors; a single batched call plus one outer retry is far
-// more reliable. Resolves {prices, errors}; rejects only on total failure.
-function fetchBatchPrices(syms, vs) {
-  var cur = String(vs || '').toUpperCase();
-  var curLow = cur.toLowerCase();
-  var ids = syms.map(function (s) { return SYMBOL_MAP[String(s).toUpperCase()]; });
-  var seenIds = dict();
-  var uniqIds = [];
-  ids.forEach(function (id) { if (id && !seenIds[id]) { seenIds[id] = true; uniqIds.push(id); } });
-  var needUsd = curLow !== 'usd'; // bridge for mains CoinGecko doesn't quote (e.g. RON)
-  var url = 'https://api.coingecko.com/api/v3/simple/price?ids=' +
-    uniqIds.map(function (id) { return encodeURIComponent(id); }).join(',') +
-    '&vs_currencies=' + encodeURIComponent(curLow) + (needUsd ? ',usd' : '');
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  var done = function (prices, errors) { return { prices: prices, errors: errors }; };
-  if (!capturedFetch) {
-    var off = {}, offE = {};
-    syms.forEach(function (s) {
-      var c = priceCache[priceCacheKey(s, cur)];
-      if (c && isFinite(Number(c.price)) && Number(c.price) > 0) off[s] = Number(c.price);
-      else { off[s] = null; offE[s] = 'offline — no cached price'; }
-    });
-    return Promise.resolve(done(off, offE));
-  }
-  return fetchWithTimeout(capturedFetch, url).then(function (res) {
-    if (!res.ok) throw new Error('price-http-' + res.status);
-    return res.json();
-  }).then(function (data) {
-    var prices = {}, errors = {};
-    var usdToCur = null;
-    var usdToCurJobs = [];
-    syms.forEach(function (s) {
-      var id = SYMBOL_MAP[String(s).toUpperCase()];
-      var p = data && data[id] && data[id][curLow];
-      p = Number(p);
-      if (isFinite(p) && p > 0) {
-        prices[s] = p;
-        priceCache[priceCacheKey(s, cur)] = { price: p, at: Date.now() };
-        return;
-      }
-      if (needUsd) {
-        var pu = data && data[id] && data[id].usd;
-        pu = Number(pu);
-        if (isFinite(pu) && pu > 0) {
-          usdToCurJobs.push({ sym: s, usd: pu });
-          return;
-        }
-      }
-      prices[s] = null;
-      errors[s] = 'no quote returned — try a manual override in Settings';
-    });
-    if (!usdToCurJobs.length) return done(prices, errors);
-    return fetchSpotFxRate(todayStr(), 'USD', cur).then(function (r) {
-      usdToCur = Number(r.rate);
-      usdToCurJobs.forEach(function (j) {
-        var v = j.usd * usdToCur;
-        if (isFinite(v) && v > 0) {
-          prices[j.sym] = v;
-          priceCache[priceCacheKey(j.sym, cur)] = { price: v, at: Date.now() };
-        } else {
-          prices[j.sym] = null;
-          errors[j.sym] = 'currency bridge failed — try a manual override in Settings';
-        }
-      });
-      return done(prices, errors);
-    }, function () {
-      usdToCurJobs.forEach(function (j) {
-        prices[j.sym] = null;
-        errors[j.sym] = 'currency bridge unreachable (ECB) — try a manual override in Settings';
-      });
-      return done(prices, errors);
-    });
-  });
-}
-
 function fetchLivePrice(symbol, vs, kind) {
   var sym = String(symbol || '').trim().toUpperCase();
   var cur = priceDefaultVs(vs);
   cur = String(cur).trim().toUpperCase();
   if (MAIN_CURRENCIES.indexOf(cur) === -1 && ['USDC', 'USDT', 'DAI'].indexOf(cur) === -1) cur = 'EUR';
-  var curLow = String(cur).toLowerCase();
-  // (2) Fresh cache (60s) avoids network.
   var key = priceCacheKey(sym, cur);
   var cached = priceCache[key];
   // (1) Manual override wins — no market network. A legacy bare number is
@@ -110,15 +31,11 @@ function fetchLivePrice(symbol, vs, kind) {
     var ovCached = priceCache[key];
     return fetchSpotFxRate(todayStr(), ovEntry.vs, cur).then(function (r) {
       var v = ovEntry.price * Number(r.rate);
-      if (!isFinite(v) || v <= 0) {
-        if (ovCached && isFinite(Number(ovCached.price)) && Number(ovCached.price) > 0) return Number(ovCached.price);
-        return null;
-      }
+      if (!isFinite(v) || v <= 0) return cachedPriceOf(ovCached);
       priceCache[key] = { price: v, at: Date.now() };
       return v;
     }, function () {
-      if (ovCached && isFinite(Number(ovCached.price)) && Number(ovCached.price) > 0) return Number(ovCached.price);
-      return null;
+      return cachedPriceOf(ovCached);
     });
   }
   var kd = (typeof kind === 'string') ? kind.trim().toLowerCase() : '';
@@ -132,76 +49,18 @@ function fetchLivePrice(symbol, vs, kind) {
   }
   if (kd === 'custom' || kd === 'cash') return Promise.resolve(null);
   // (3a) Unknown ticker: null immediately, never throws, no network.
-  var id = SYMBOL_MAP[sym];
-  if (!id) return Promise.resolve(null);
-  var url = 'https://api.coingecko.com/api/v3/simple/price?ids=' +
-    encodeURIComponent(id) + '&vs_currencies=' + encodeURIComponent(curLow);
-  // Hermetic async: capture fetch at call time so a later stub restore
-  // cannot clobber this operation's continuation.
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  if (!capturedFetch) {
-    if (cachedPriceOf(cached) !== null) return Promise.resolve(Number(cached.price));
-    return Promise.resolve(null);
-  }
-  var preferredExchangePrice = prefersExchangePrice(sym) ? fetchCryptoFallbackPrice(sym, cur, capturedFetch) : null;
-  return fetchWithTimeout(capturedFetch, url).then(function (res) {
-    if (!res.ok) throw new Error('price-http-' + res.status);
-    return res.json();
-  }).then(function (data) {
-    var p = data && data[id] && data[id][curLow];
-    p = Number(p);
+  if (!SYMBOL_MAP[sym]) return Promise.resolve(null);
+  // (3b) Fresh cache (60s), then the multi-venue consensus; a failed run
+  // falls back to a recent cached price or null.
+  var fresh = cachedFreshPrice(sym, cur);
+  if (fresh !== null) return Promise.resolve(fresh);
+  return fetchCryptoConsensus([sym], cur).then(function (res) {
+    var p = Number(res && res.prices && res.prices[sym]);
     if (isFinite(p) && p > 0) {
-      if (preferredExchangePrice) {
-        return preferredExchangePrice.then(function (exchangePrice) {
-          exchangePrice = Number(exchangePrice);
-          if (isFinite(exchangePrice) && exchangePrice > 0) {
-            priceCache[key] = { price: exchangePrice, at: Date.now() };
-            return exchangePrice;
-          }
-          priceCache[key] = { price: p, at: Date.now() };
-          return p;
-        }, function () {
-          priceCache[key] = { price: p, at: Date.now() };
-          return p;
-        });
-      }
       priceCache[key] = { price: p, at: Date.now() };
       return p;
     }
-    // Unsupported vs_currency (e.g. RON is absent from CoinGecko's list):
-    // bridge via the USD pivot — USD price times live USD->main FX.
-    // Cached-or-null fallback preserved below on any failure.
-    if (curLow !== 'usd') {
-      return fetchLivePrice(sym, 'USD').then(function (pu) {
-        pu = Number(pu);
-        if (!isFinite(pu) || pu <= 0) {
-          return cachedPriceOf(cached);
-        }
-        return fetchSpotFxRate(todayStr(), 'USD', cur).then(function (r) {
-          var bridged = pu * Number(r.rate);
-          if (!isFinite(bridged) || bridged <= 0) {
-            return cachedPriceOf(cached);
-          }
-          priceCache[key] = { price: bridged, at: Date.now() };
-          return bridged;
-        }, function () {
-          return cachedPriceOf(cached);
-        });
-      });
-    }
-    if (curLow === 'usd') throw new Error('price-missing');
     return cachedPriceOf(cached);
-  }).then(null, function () {
-    // CoinGecko error / 429 / bad payload: independent exchange fallbacks,
-    // then last cached or null. Never throws.
-    return (preferredExchangePrice || fetchCryptoFallbackPrice(sym, cur, capturedFetch)).then(function (fallbackPrice) {
-      fallbackPrice = Number(fallbackPrice);
-      if (!isFinite(fallbackPrice) || fallbackPrice <= 0) {
-        return cachedPriceOf(cached);
-      }
-      priceCache[key] = { price: fallbackPrice, at: Date.now() };
-      return fallbackPrice;
-    });
   });
 }
 
@@ -317,8 +176,8 @@ function refreshAllPricesCore(symbols, vs, kinds) {
         }
         return true;
       }, function () {
-        var c = priceCache[priceCacheKey(j.sym, cur)];
-        if (c && isFinite(Number(c.price)) && Number(c.price) > 0) out[j.sym] = Number(c.price);
+        var c = cachedPriceOf(priceCache[priceCacheKey(j.sym, cur)]);
+        if (c !== null) out[j.sym] = c;
         else {
           out[j.sym] = null;
           errors[j.sym] = 'manual override unreachable in ' + cur + ' (ECB) — try a manual override in ' + cur + ' under Settings';
@@ -328,39 +187,22 @@ function refreshAllPricesCore(symbols, vs, kinds) {
     })).then(function () { /* mapped into out/errors above */ }));
   }
   if (crypto.length) {
-    var cryptoFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-    var preferredExchangePrices = {};
-    crypto.forEach(function (sym) {
-      if (prefersExchangePrice(sym)) preferredExchangePrices[sym] = fetchCryptoFallbackPrice(sym, cur, cryptoFetch);
-    });
-    function useCryptoFallbacks(failureMessage) {
-      return Promise.all(crypto.map(function (sym) {
-        var preferred = preferredExchangePrices[sym];
-        if (!preferred && isFinite(Number(out[sym])) && Number(out[sym]) > 0) return Promise.resolve();
-        return (preferred || fetchCryptoFallbackPrice(sym, cur, cryptoFetch)).then(function (price) {
-          if (isFinite(Number(price)) && Number(price) > 0) {
-            out[sym] = Number(price);
-            delete errors[sym];
-            priceCache[priceCacheKey(sym, cur)] = { price: Number(price), at: Date.now() };
-            return;
-          }
-          var c = priceCache[priceCacheKey(sym, cur)];
-          if (c && isFinite(Number(c.price)) && Number(c.price) > 0) {
-            out[sym] = Number(c.price);
-            delete errors[sym];
-          } else {
-            out[sym] = null;
-            errors[sym] = errors[sym] || failureMessage;
-          }
-        });
-      }));
-    }
-    jobs.push(fetchBatchPrices(crypto, cur).then(function (res) {
-      Object.keys(res.prices).forEach(function (k) { out[k] = res.prices[k]; });
-      Object.keys(res.errors).forEach(function (k) { errors[k] = res.errors[k]; });
-      return useCryptoFallbacks('no live exchange quote — try a manual override in Settings');
-    }, function () {
-      return useCryptoFallbacks('CoinGecko and live exchange requests failed');
+    jobs.push(fetchCryptoConsensus(crypto, cur).then(function (res) {
+      crypto.forEach(function (sym) {
+        var key = priceCacheKey(sym, cur);
+        var p = Number(res.prices[sym]);
+        if (isFinite(p) && p > 0) {
+          out[sym] = p;
+          priceCache[key] = { price: p, at: Date.now() };
+          return;
+        }
+        var c = cachedPriceOf(priceCache[key]);
+        if (c !== null) { out[sym] = c; return; }
+        out[sym] = null;
+        errors[sym] = res.reached
+          ? 'no live quote from any of ' + liveVenuesFor(sym).length + ' price sources — try a manual override in Settings'
+          : 'no price source reachable (' + res.asked + ' tried) — try a manual override in Settings';
+      });
     }));
   }
   if (stocks.length) {
@@ -392,9 +234,9 @@ function refreshAllPricesCore(symbols, vs, kinds) {
               delete errors[sym];
               return;
             }
-            var cachedStock = priceCache[priceCacheKey('STOCK:' + sym, cur)];
-            if (cachedStock && isFinite(Number(cachedStock.price)) && Number(cachedStock.price) > 0) {
-              out[sym] = Number(cachedStock.price);
+            var cachedStock = cachedPriceOf(priceCache[priceCacheKey('STOCK:' + sym, cur)]);
+            if (cachedStock !== null) {
+              out[sym] = cachedStock;
               delete errors[sym];
             } else {
               out[sym] = null;

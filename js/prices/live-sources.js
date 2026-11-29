@@ -1,7 +1,8 @@
 'use strict';
-// Live price sources: CoinGecko, exchange fallbacks (Kraken, Coinbase,
-// Binance), stocks (CNBC, Yahoo, tokenized xStocks) and commodities (Gold API,
-// Stooq), plus the shared fetch-with-timeout helpers.
+// Live price sources for stocks (CNBC, Yahoo, tokenized xStocks) and
+// commodities (Gold API, XAUS, Kraken gold tokens, Stooq), plus the shared
+// fetch-with-timeout helpers. Crypto is priced by the multi-venue consensus
+// (js/prices/venues.js + js/prices/consensus.js).
 
 // Live metals via gold-api.com (free, no key, CORS-open): XAU/XAG/XPT/XPD
 // spot per troy ounce + HG copper, quoted in USD. COPPER is an alias for
@@ -107,13 +108,19 @@ function fetchYahooHistory(yahooSym, wantDay, cur, fetchImpl) {
 }
 
 var PRICE_CACHE_TTL_MS = 60000;
+// A failed refresh may fall back to a price fetched this long ago at most;
+// anything older is not a live price any more and reads as unknown.
+var PRICE_STALE_MAX_MS = 15 * 60000;
 var priceCache = {}; // key "SYM:VS" (uppercased) -> {price, at}
 
-// The price held by a cache entry, or null when the entry is missing or
-// holds no usable (finite, positive) price.
+// The price held by a cache entry, or null when the entry is missing, holds
+// no usable (finite, positive) price, or is older than PRICE_STALE_MAX_MS.
 function cachedPriceOf(entry) {
   var p = entry ? Number(entry.price) : NaN;
-  return isFinite(p) && p > 0 ? p : null;
+  if (!isFinite(p) || p <= 0) return null;
+  var at = Number(entry.at);
+  if (isFinite(at) && at > 0 && Date.now() - at > PRICE_STALE_MAX_MS) return null;
+  return p;
 }
 
 function priceCacheKey(symbol, vs) {
@@ -162,34 +169,8 @@ function yahooProxyUrls(sym, query) {
     'https://corsproxy.io/?url=' + encodeURIComponent(base)];
 }
 
-// Crypto live fallbacks when CoinGecko is rate-limited: Kraken, Coinbase,
-// then Binance's public USD/USDT/USDC spot tickers. The caller bridges USD
-// prices into the display fiat. Never throw; misses stay unknown.
-function fetchKrakenLiveUsd(sym, fetchImpl) {
-  var s = String(sym || '').trim().toUpperCase();
-  if (KRAKEN_LIVE_SYMBOLS.indexOf(s) === -1) return Promise.resolve(null);
-  var f = fetchImpl || ((typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null);
-  if (!f) return Promise.resolve(null);
-  var url = 'https://api.kraken.com/0/public/Ticker?pair=' + encodeURIComponent(s + 'USD');
-  try {
-    return fetchWithTimeout(f, url).then(function (res) {
-      if (!res || !res.ok) throw new Error('kraken-http-' + (res && res.status));
-      return res.json();
-    }).then(function (data) {
-      var result = data && data.result;
-      if (!result || typeof result !== 'object') return null;
-      var keys = Object.keys(result);
-      for (var i = 0; i < keys.length; i++) {
-        if (keys[i] === 'last') continue;
-        var c = result[keys[i]] && result[keys[i]].c;
-        var p = (c && c.length) ? Number(c[0]) : NaN;
-        if (isFinite(p) && p > 0) return p;
-      }
-      return null;
-    }).then(null, function () { return null; });
-  } catch (e) { return Promise.resolve(null); }
-}
-
+// One Kraken market's last trade (xStocks, gold tokens). Resolves a positive
+// number or null; never throws.
 function fetchKrakenPairUsd(pair, fetchImpl) {
   var market = String(pair || '').trim();
   if (!/^[A-Za-z0-9]{4,24}$/.test(market)) return Promise.resolve(null);
@@ -214,128 +195,6 @@ function fetchKrakenPairUsd(pair, fetchImpl) {
       return null;
     }).then(null, function () { return null; });
   } catch (e) { return Promise.resolve(null); }
-}
-
-function fetchCoinbaseLiveUsd(sym, fetchImpl) {
-  var s = String(sym || '').trim().toUpperCase();
-  if (COINBASE_LIVE_SYMBOLS.indexOf(s) === -1) return Promise.resolve(null);
-  var f = fetchImpl || ((typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null);
-  if (!f) return Promise.resolve(null);
-  var url = 'https://api.exchange.coinbase.com/products/' + encodeURIComponent(s + '-USD') + '/ticker';
-  try {
-    return fetchWithTimeout(f, url).then(function (res) {
-      if (!res || !res.ok) throw new Error('coinbase-http-' + (res && res.status));
-      return res.json();
-    }).then(function (data) {
-      var p = data ? Number(data.price) : NaN;
-      if (isFinite(p) && p > 0) return p;
-      return null;
-    }).then(null, function () { return null; });
-  } catch (e) { return Promise.resolve(null); }
-}
-
-// Binance's ticker list is keyed by bare ticker, so a symbol is only trusted
-// when its Binance market is the same asset as the CoinGecko id in SYMBOL_MAP.
-// Tickers that were renamed, migrated, wrapped or delisted (MATIC, FTM, EOS,
-// XMR, MKR, WBTC, WSTETH, DAI, LRC, ...) are left out on purpose: a stale or
-// reused pair must read as unknown, never as another asset's price. A symbol
-// missing here simply falls through to the manual-override path.
-var BINANCE_LIVE_SYMBOLS = [
-  'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'DOT',
-  'LTC', 'BCH', 'XLM', 'ATOM', 'UNI', 'TRX', 'NEAR', 'ARB', 'OP', 'USDC',
-  'USDT', 'POL', 'APT', 'INJ', 'SUI', 'SEI', 'TIA', 'PEPE', 'SHIB', 'TON',
-  'ICP', 'FIL', 'ETC', 'HBAR', 'VET', 'RENDER', 'FET', 'AAVE', 'CRV', 'LDO',
-  'SAND', 'MANA', 'AXS', 'CHZ', 'ENJ', 'BAT', 'ZEC', 'DASH', 'XTZ', 'KSM',
-  'ALGO', 'THETA', 'GRT', 'QNT', 'EGLD', 'FLOW', 'GALA', 'APE', 'ENS', 'IMX',
-  'COMP', 'SNX', 'YFI', 'SUSHI', 'RUNE', 'WIF', 'BONK', 'FLOKI', 'PENDLE',
-  'ENA', 'STRK', 'JUP', 'PYTH', 'ONDO', 'TAO', 'W', 'ZK'
-];
-var binanceLiveTickerPromise = null;
-var binanceLiveTickerFetchedAt = 0;
-function fetchBinanceLiveUsd(sym, fetchImpl) {
-  var s = String(sym || '').trim().toUpperCase();
-  if (BINANCE_LIVE_SYMBOLS.indexOf(s) === -1) return Promise.resolve(null);
-  var f = fetchImpl || ((typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null);
-  if (!f) return Promise.resolve(null);
-  var now = Date.now();
-  if (!binanceLiveTickerPromise || now - binanceLiveTickerFetchedAt >= 60000) {
-    binanceLiveTickerFetchedAt = now;
-    var request = fetchWithTimeout(f, 'https://api.binance.com/api/v3/ticker/price').then(function (res) {
-      if (!res || !res.ok) throw new Error('binance-http-' + (res && res.status));
-      return res.json();
-    }).then(function (rows) {
-      if (!Array.isArray(rows)) throw new Error('binance-invalid-ticker-response');
-      var prices = Object.create(null);
-      rows.forEach(function (row) {
-        var pair = String(row && row.symbol || '').toUpperCase();
-        var price = Number(row && row.price);
-        if (!/^[A-Z0-9]+(?:USD|USDT|USDC)$/.test(pair) || !isFinite(price) || price <= 0) return;
-        prices[pair] = price;
-      });
-      return prices;
-    });
-    var cachedRequest = request.then(function (prices) {
-      if (binanceLiveTickerPromise === cachedRequest) binanceLiveTickerFetchedAt = Date.now();
-      return prices;
-    }, function (error) {
-      if (binanceLiveTickerPromise === cachedRequest) {
-        binanceLiveTickerPromise = null;
-        binanceLiveTickerFetchedAt = 0;
-      }
-      throw error;
-    });
-    binanceLiveTickerPromise = cachedRequest;
-  }
-  return binanceLiveTickerPromise.then(function (prices) {
-    var price = Number(prices[s + 'USD']);
-    // USDT/USDC quote pairs are treated at USD parity, as in the archive.
-    if (!isFinite(price) || price <= 0) price = Number(prices[s + 'USDT']);
-    if (s === 'USDT' && (!isFinite(price) || price <= 0)) price = Number(prices.USDTUSDC);
-    return isFinite(price) && price > 0 ? price : null;
-  }, function () { return null; });
-}
-
-function fetchCryptoFallbackUsd(sym, fetchImpl) {
-  // Kraken and Coinbase are small per-symbol requests, so they race in
-  // parallel (Kraken wins ties). Binance returns its whole public ticker list
-  // and is the most region-blocked venue, so it is only asked when neither of
-  // the others produced a price.
-  return Promise.all([
-    fetchKrakenLiveUsd(sym, fetchImpl),
-    fetchCoinbaseLiveUsd(sym, fetchImpl)
-  ]).then(function (prices) {
-    for (var i = 0; i < prices.length; i++) {
-      var price = Number(prices[i]);
-      if (isFinite(price) && price > 0) return price;
-    }
-    return fetchBinanceLiveUsd(sym, fetchImpl);
-  }).then(function (price) {
-    var p = Number(price);
-    if (isFinite(p) && p > 0) return p;
-    if (stableToUsd(sym)) return 1.0;
-    return null;
-  });
-}
-
-function fetchCryptoFallbackPrice(sym, currency, fetchImpl) {
-  var cur = String(currency || 'USD').toUpperCase();
-  return fetchCryptoFallbackUsd(sym, fetchImpl).then(function (usd) {
-    usd = Number(usd);
-    if (!isFinite(usd) || usd <= 0) return null;
-    if (cur === 'USD') return usd;
-    return fetchSpotFxRate(todayStr(), 'USD', cur).then(function (rate) {
-      var converted = usd * Number(rate.rate);
-      return isFinite(converted) && converted > 0 ? converted : null;
-    }, function () { return null; });
-  });
-}
-
-// Symbols whose CoinGecko quote has been seen to disagree with the market.
-// For these, a live exchange quote (when one answers) replaces the CoinGecko
-// quote; CoinGecko is still used when every exchange is unreachable.
-var EXCHANGE_PREFERRED_SYMBOLS = ['XMR'];
-function prefersExchangePrice(sym) {
-  return EXCHANGE_PREFERRED_SYMBOLS.indexOf(String(sym || '').trim().toUpperCase()) !== -1;
 }
 
 // First URL that answers ok + parses as JSON; rejects when all fail.
