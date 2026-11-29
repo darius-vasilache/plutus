@@ -226,28 +226,29 @@ body.modal-open #dock { display: none; }
 /* Picked-records count (js/ui/selection.js syncSelectTab). Phones: a tab
    rising out of the dock's top edge, joined to it by concave shoulders, so
    the count stays in view while the reader scrolls and picks. The outer box
-   clips at the dock's edge; the tab slides up out of it. Colors are opaque
-   matches of the dock's glass so the tab can cover the dock's top border
-   where they join. */
+   sits on the dock's top border (bottom: 100% of the dock's padding box)
+   and clips there; the tab slides up out of it, its last pixel row lying
+   on that border row. Centred by auto margins, not a transform, so its
+   edges land on whole pixels. Colors are opaque matches of the dock's
+   glass so the tab can cover the dock's border where they join. */
 #select-tab {
-  --tab-bg: #151516;
-  --tab-line: #363637;
-  --tab-r: 0.75rem;
   position: absolute;
-  left: 50%;
-  bottom: calc(100% - 1px);
-  transform: translateX(-50%);
-  padding: 0 var(--tab-r);
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  width: max-content;
+  margin: 0 auto;
+  padding: 0 12px;
   overflow: hidden;
   pointer-events: none;
 }
 #select-tab .select-tab-in {
   position: relative;
   padding: 0.38rem 1rem 0.42rem;
-  border: 1px solid var(--tab-line);
+  border: 1px solid #363637;
   border-bottom: 0;
   border-radius: 0.95rem 0.95rem 0 0;
-  background: var(--tab-bg);
+  background: #151516;
   color: var(--text);
   font-size: 0.78rem;
   font-weight: 600;
@@ -258,28 +259,29 @@ body.modal-open #dock { display: none; }
   transition: transform 0.34s var(--ease);
 }
 #select-tab.is-on .select-tab-in { transform: translateY(0); }
-/* Concave shoulders: a ring on the inside of a quarter circle, filled
-   outside it, meeting the dock's top edge. */
+/* Concave shoulders, drawn as SVG (crisp, anti-aliased 1px line like the
+   borders): a 12px quarter-circle flare on each side. Each box is 13x12px
+   and reaches 1px into the tab, over its side border: the arc (centre 12px
+   outside the tab's padding edge, line on radius 11.5) starts on the centre
+   of that border, bends outwards and ends on the centre of the dock's top
+   border row, with the dock colour filled outside it. */
 #select-tab .select-tab-in::before,
 #select-tab .select-tab-in::after {
   content: '';
   position: absolute;
   bottom: 0;
-  /* 1px into the tab as well, hiding the anti-aliased side border there. */
-  width: calc(var(--tab-r) + 1px);
-  height: var(--tab-r);
+  width: 13px;
+  height: 12px;
+  background-repeat: no-repeat;
+  background-size: 13px 12px;
 }
-/* Each shoulder spans from R outside the tab's padding edge to that edge,
-   so it also covers the tab's 1px side border over its last R pixels: the
-   arc (circle centred R outside the padding edge, ring R-1..R) takes over
-   the side line there and bends it into the dock's top edge. */
 #select-tab .select-tab-in::before {
-  left: calc(-1 * var(--tab-r));
-  background: radial-gradient(circle at 0 0, transparent calc(var(--tab-r) - 1px), var(--tab-line) calc(var(--tab-r) - 1px), var(--tab-line) var(--tab-r), var(--tab-bg) calc(var(--tab-r) + 0.5px));
+  left: -12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='12' viewBox='0 0 13 12'%3E%3Cpath d='M0 12A12 12 0 0 0 12 0H13V12Z' fill='%23151516'/%3E%3Cpath d='M0 11.5A11.5 11.5 0 0 0 11.5 0' fill='none' stroke='%23363637'/%3E%3C/svg%3E");
 }
 #select-tab .select-tab-in::after {
-  right: calc(-1 * var(--tab-r));
-  background: radial-gradient(circle at 100% 0, transparent calc(var(--tab-r) - 1px), var(--tab-line) calc(var(--tab-r) - 1px), var(--tab-line) var(--tab-r), var(--tab-bg) calc(var(--tab-r) + 0.5px));
+  right: -12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='12' viewBox='0 0 13 12'%3E%3Cpath d='M13 12A12 12 0 0 1 1 0H0V12Z' fill='%23151516'/%3E%3Cpath d='M13 11.5A11.5 11.5 0 0 1 1.5 0' fill='none' stroke='%23363637'/%3E%3C/svg%3E");
 }
 @media (prefers-reduced-motion: reduce) {
   #select-tab .select-tab-in { transition: none; }
@@ -381,6 +383,9 @@ body.modal-open #dock { display: none; }
      the count pill is fixed to the bottom centre of the content column. */
   #select-tab {
     position: fixed;
+    right: auto;
+    margin: 0;
+    transform: translateX(-50%);
     left: calc(var(--rail) + (100vw - var(--rail)) / 2);
     bottom: calc(1.4rem + env(safe-area-inset-bottom));
   }
