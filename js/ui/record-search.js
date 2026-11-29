@@ -167,6 +167,33 @@ function tradeSearchIcon() {
   return svg;
 }
 
+// The clear button's cross: an SVG drawn on the 24-unit grid's centre, so
+// it sits dead-centre in the round button (a "×" text glyph rides the font
+// baseline and lands off-centre).
+function tradeSearchClearIcon() {
+  var ns = 'http://www.w3.org/2000/svg';
+  if (typeof document.createElementNS !== 'function') {
+    var glyph = document.createElement('span');
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = '×';
+    return glyph;
+  }
+  var svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  var p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M6 6L18 18M18 6L6 18');
+  p.setAttribute('fill', 'none');
+  p.setAttribute('stroke', 'currentColor');
+  p.setAttribute('stroke-width', '2.2');
+  p.setAttribute('stroke-linecap', 'round');
+  svg.appendChild(p);
+  return svg;
+}
+
 // Run the open account's list repaint (debounced while typing). Falls back
 // to a full render when the list was never registered (should not happen).
 function runTradeSearchRepaint(accountId, now) {
@@ -242,7 +269,7 @@ function buildTradeSearch(acc) {
   clear.className = 'trade-search-clear';
   clear.setAttribute('aria-label', 'Clear search');
   clear.title = 'Clear search';
-  clear.textContent = '×';
+  clear.appendChild(tradeSearchClearIcon());
   clear.hidden = query === '';
 
   btn.addEventListener('click', function () {

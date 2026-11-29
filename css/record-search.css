@@ -116,9 +116,9 @@
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 1.1rem;
-  line-height: 1;
+  line-height: 0;
 }
+.trade-search .trade-search-clear svg { display: block; }
 /* Hover tints only where a pointer hovers: on touch screens :hover sticks
    to the last tapped control. */
 @media (hover: hover) {
