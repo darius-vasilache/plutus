@@ -89,8 +89,8 @@ function syncTradeSelectionUI() {
 }
 
 // The picked-records count lives on a tab rising from the top of the dock
-// (phones/tablets) or a floating pill at the bottom of the page (desktop
-// rail), so it stays in view while the reader scrolls and picks. Shown only
+// (phones; its shape is drawn by js/ui/dock-tab.js), a pill above the dock
+// (tablets) or a floating pill at the bottom of the page (desktop rail), so it stays in view while the reader scrolls and picks. Shown only
 // on an account page, in selection mode, with at least one record picked.
 function syncSelectTab() {
   try {
@@ -103,6 +103,7 @@ function syncSelectTab() {
     if (on && text) text.textContent = n + ' selected';
     tab.classList.toggle('is-on', on);
     tab.setAttribute('aria-hidden', on ? 'false' : 'true');
+    if (typeof syncDockShape === 'function') syncDockShape(false);
   } catch (e) { /* decorative */ }
 }
 

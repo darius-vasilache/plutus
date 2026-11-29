@@ -133,6 +133,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof d
   whenParsed(syncHandleOAuthRedirect);
   whenParsed(consentInitBanner, true);
   whenParsed(dockFooterInit, true);
+  whenParsed(dockShapeInit, true);
 }
 
 // Surface unexpected errors visibly so users can report them with the version above.
