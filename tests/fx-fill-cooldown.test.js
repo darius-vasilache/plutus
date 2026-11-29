@@ -42,11 +42,13 @@ const kinds = { c: 'cash' };
   // A cash income needs two pairs: its trade date and today (open cash
   // income floats at the latest fixing).
   assert.equal(C.displayPairs(trades, 'EUR', kinds).length, 2);
-  // Concurrent fills share one request per pair (fetchEcbRate retries a
-  // network failure once: 2 calls per pair, 4 in all, not 8).
+  // Concurrent fills share one lookup per pair. A failed lookup tries every
+  // official source once: Frankfurter's ECB route (retried once), the ECB
+  // Data Portal, FED H.10 and the four central banks that publish USD and
+  // EUR (BNR, BOE, ESTV, Bank of Canada): 8 calls per pair, 16 in all, not 32.
   const [a, b] = await Promise.all([C.ensureDisplayRates(trades, 'EUR', kinds), C.ensureDisplayRates(trades, 'EUR', kinds)]);
   assert.equal(a, false); assert.equal(b, false);
-  assert.equal(calls, 4, 'one shared request per pair for two concurrent fills');
+  assert.equal(calls, 16, 'one shared lookup per pair for two concurrent fills');
 
   // Repaints during the cooldown do not touch the network.
   calls = 0;

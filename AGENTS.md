@@ -160,6 +160,14 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   venue can be another asset (Coinbase's MNT is the Mongolian tugrik). Quotes
   with a timestamp older than 30 minutes, and cached prices older than 15
   minutes, never count as live.
+- Fiat rates are never a consensus (owner rule): official sources only, in
+  a fixed order of priority, the first that answers wins: the ECB fixing
+  (Frankfurter or the ECB Data Portal), then FED H.10, then central banks
+  (`OFFICIAL_FX_PROVIDERS` in `js/fx/rates.js`). Unofficial daily services
+  and the exchanges' own fiat markets are a last resort for today's rate
+  only. Market data (crypto history, chart series) is fetched in USD and
+  converted at the official fixing of its day, never at a data provider's
+  own exchange rate.
 
 ## UX rules established with the owner
 - Home stays minimal: totals + account cards only; details live in account

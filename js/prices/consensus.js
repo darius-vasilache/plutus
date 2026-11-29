@@ -13,9 +13,9 @@
 //   (Coinbase Exchange, OKX, Crypto.com, Gate, Bitget, Bitvavo, Gemini).
 // - The run ends when every venue asked has answered, when every symbol is
 //   settled, or at CONSENSUS_DEADLINE_MS with whatever has arrived.
-// Each quote is converted with bridge rates read from the same answers
-// (USDT/USD, USDC/USD and live fiat rates), so a USDT-quoted price is not
-// taken at a parity it does not trade at. A quote older than
+// Stablecoin quotes are converted with the USDT/USD and USDC/USD rates read
+// from the same answers, so a USDT-quoted price is not taken at a parity it
+// does not trade at; fiat conversions use official rates (ECB first). A quote older than
 // CONSENSUS_MAX_AGE_MS is dropped, never shown as live.
 
 var CONSENSUS_AGREE = 0.015;           // quotes within 1.5% of the middle agree
@@ -129,14 +129,17 @@ function consensusBridges(entries, now) {
 }
 
 // One vote per venue family for `sym` in `cur`: a quote in `cur` itself is
-// used as is, any other is converted through the bridges (usdPerCur = USD
-// value of one `cur`; null when no rate is known, which keeps only quotes in
-// `cur`). Exchange-preferred symbols drop aggregator votes when an exchange
+// used as is, any other is converted through `usdPer` (stablecoins from the
+// venues, fiat from official rates; usdPerCur = USD value of one `cur`, null
+// when no rate is known, which keeps only quotes in `cur`). Exchange-preferred symbols drop aggregator votes when an exchange
 // voted.
 function consensusVotes(sym, cur, entries, usdPer, usdPerCur, now) {
   var families = {};
   var votes = [];
-  var order = [cur, 'USD', 'USDT', 'USDC', 'EUR', 'GBP', 'CHF', 'RON'];
+  // USD and stablecoin quotes first: they reach a fiat through the official
+  // rate. A quote in the display fiat itself is used as is when a venue has
+  // nothing else (Bitvavo's EUR books).
+  var order = ['USD', 'USDT', 'USDC', cur, 'EUR', 'GBP', 'CHF', 'RON'];
   entries.forEach(function (e) {
     if (families[e.venue.family]) return;
     var best = null;
@@ -153,7 +156,7 @@ function consensusVotes(sym, cur, entries, usdPer, usdPerCur, now) {
     var p = best.q === cur ? best.p : best.p * usdPer[best.q] / usdPerCur;
     if (!isFinite(p) || p <= 0) return;
     families[e.venue.family] = true;
-    votes.push({ p: p, rank: e.rank, label: e.venue.label, aggregator: !!e.venue.aggregator });
+    votes.push({ p: p, q: best.q, rank: e.rank, label: e.venue.label, aggregator: !!e.venue.aggregator });
   });
   if (prefersExchangePrice(sym) && votes.some(function (v) { return !v.aggregator; })) {
     votes = votes.filter(function (v) { return !v.aggregator; });
@@ -256,23 +259,43 @@ function fetchCryptoConsensus(symbols, vs) {
   });
 }
 
-// Final prices in `cur` from every answer that arrived. A display fiat no
-// venue gave a live rate for is bridged with fetchSpotFxRate (ECB and two
-// independent FX services); quotes already in `cur` need no rate at all.
+// Final prices in `cur` from every answer that arrived. Fiat conversions
+// use the official rate (fetchSpotFxRate: ECB, then FED and the central
+// banks; the venues' own fiat markets only when no official or daily source
+// answers). Stablecoin quotes are bridged at the rates the venues report for
+// USDT/USD and USDC/USD. Quotes already in `cur` need no rate at all.
 function consensusFinalize(syms, cur, entries, asked) {
   var now = Date.now();
   var usdPer = consensusBridges(entries, now);
-  var rateP;
-  if (cur === 'USD') rateP = Promise.resolve(1);
-  else if (usdPer[cur] && !(usdPer.assumed && usdPer.assumed[cur])) rateP = Promise.resolve(usdPer[cur]);
-  else if (stableToUsd(cur)) rateP = Promise.resolve(usdPer[cur] || 1);
-  else {
-    rateP = fetchSpotFxRate(todayStr(), 'USD', cur).then(function (r) {
+  var isFiat = function (c) { return c !== 'USD' && !stableToUsd(c) && MAIN_CURRENCIES.indexOf(c) !== -1; };
+  // Which fiat rates do the chosen votes need? (Assume every rate exists.)
+  var probe = {};
+  Object.keys(usdPer).forEach(function (k) { probe[k] = usdPer[k]; });
+  MAIN_CURRENCIES.forEach(function (c) { probe[c] = probe[c] || 1; });
+  var need = {};
+  syms.forEach(function (s) {
+    consensusVotes(s, cur, entries, probe, 1, now).forEach(function (v) {
+      if (v.q === cur) return;
+      if (isFiat(cur)) need[cur] = true;
+      if (isFiat(v.q)) need[v.q] = true;
+    });
+  });
+  var jobs = Object.keys(need).map(function (c) {
+    return fetchSpotFxRate(todayStr(), 'USD', c).then(function (r) {
       var rate = Number(r && r.rate);
-      return isFinite(rate) && rate > 0 ? 1 / rate : null;
-    }, function () { return null; });
-  }
-  return rateP.then(function (usdPerCur) {
+      if (isFinite(rate) && rate > 0) usdPer[c] = 1 / rate;
+      else if (c === cur) usdPer[c] = null;
+    }, function () {
+      // No source at all (fetchSpotFxRate already tried the venues' fiat
+      // markets): quotes needing this fiat cannot be converted.
+      usdPer[c] = null;
+    });
+  });
+  return Promise.all(jobs).then(function () {
+    var usdPerCur;
+    if (cur === 'USD') usdPerCur = 1;
+    else if (stableToUsd(cur)) usdPerCur = usdPer[cur] || 1;
+    else usdPerCur = usdPer[cur] || null;
     var out = { prices: {}, sources: {}, asked: asked, reached: entries.length };
     syms.forEach(function (s) {
       var c = consensusPrice(consensusVotes(s, cur, entries, usdPer, usdPerCur, now));

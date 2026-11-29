@@ -193,8 +193,9 @@ async function main() {
     assert.equal(app.venueQuotesSymbol(app.PRICE_VENUES.find(v => v.id === 'coinbase'), 'MNT'), false);
   }
 
-  // 8. Display fiat: quotes already in EUR are used as is; USD quotes use the
-  //    live EUR/USD rate the venues report (no ECB request needed).
+  // 8. Display fiat: quotes already in EUR are used as is (no rate needed);
+  //    with no official or daily rate reachable, USD quotes fall back to the
+  //    live EUR/USD rate the venues report.
   {
     let ecb = 0;
     const app = createApp(only(['bitvavo'], url => { if (url.includes('frankfurter')) { ecb++; } return null; }));
@@ -204,6 +205,19 @@ async function main() {
     const eur = (await both.refreshAllPrices(['BTC'], 'EUR', { BTC: 'crypto' })).BTC;
     near(eur, 60000 / 1.1, 0.00001, 'USD quote converted at the live EUR/USD bridge');
     assert.equal(ecb, 0, 'no ECB request when a direct EUR quote exists');
+  }
+
+  // 8b. Official rates come first: with the ECB answering, a USD quote is
+  //     converted at the ECB rate, never at an exchange's own EUR/USD market.
+  {
+    const app = createApp(only(['kraken'], url => {
+      if (url.startsWith('https://api.frankfurter.dev/v2/providers/ecb/rate/usd/eur?date=')) {
+        return ok({ date: new Date().toISOString().slice(0, 10), base: 'USD', quote: 'EUR', rate: 0.9 });
+      }
+      return null;
+    }));
+    const out = await app.refreshAllPrices(['BTC'], 'EUR', { BTC: 'crypto' });
+    near(out.BTC, 54000, 0.0000001, 'BTC 60000 USD x ECB 0.9, not x Kraken EUR/USD 1.10');
   }
 
   // 9. A venue that never answers cannot hold the page: per-request timeout.
