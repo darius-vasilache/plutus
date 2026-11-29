@@ -167,6 +167,33 @@ function tradeSearchIcon() {
   return svg;
 }
 
+// The clear button's cross: an SVG drawn on the 24-unit grid's centre, so
+// it sits dead-centre in the round button (a "×" text glyph rides the font
+// baseline and lands off-centre).
+function tradeSearchClearIcon() {
+  var ns = 'http://www.w3.org/2000/svg';
+  if (typeof document.createElementNS !== 'function') {
+    var glyph = document.createElement('span');
+    glyph.setAttribute('aria-hidden', 'true');
+    glyph.textContent = '×';
+    return glyph;
+  }
+  var svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  var p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M6 6L18 18M18 6L6 18');
+  p.setAttribute('fill', 'none');
+  p.setAttribute('stroke', 'currentColor');
+  p.setAttribute('stroke-width', '2.2');
+  p.setAttribute('stroke-linecap', 'round');
+  svg.appendChild(p);
+  return svg;
+}
+
 // Run the open account's list repaint (debounced while typing). Falls back
 // to a full render when the list was never registered (should not happen).
 function runTradeSearchRepaint(accountId, now) {
@@ -242,7 +269,7 @@ function buildTradeSearch(acc) {
   clear.className = 'trade-search-clear';
   clear.setAttribute('aria-label', 'Clear search');
   clear.title = 'Clear search';
-  clear.textContent = '×';
+  clear.appendChild(tradeSearchClearIcon());
   clear.hidden = query === '';
 
   btn.addEventListener('click', function () {
@@ -330,9 +357,10 @@ function buildTradeSearch(acc) {
 // The open field grows leftwards into the free space of its row, up to a
 // cap and never over a control on that row (Select, the selection count,
 // Action), anchored at the magnifier slot so Filter / + Ledger / + Record
-// never move. On phones the tools have their own row, so the field can use
-// that row's whole left part. With too little room on the left it grows
-// rightwards instead, over the tools.
+// never move. When the header stacks the search on its own top row
+// (.search-top, see layoutTradeHead) the field can use that whole row; the
+// invisible selection slots there only count while selecting. With too
+// little room on the left it grows rightwards instead, over the tools.
 function layoutTradeSearch(wrap) {
   if (!wrap || !wrap.getBoundingClientRect) return;
   var head = wrap.parentNode;
@@ -340,15 +368,22 @@ function layoutTradeSearch(wrap) {
   var w = wrap.getBoundingClientRect();
   var h = head.getBoundingClientRect();
   if (!(h.width > 0) || !(w.width > 0)) return;
-  var rem = 16;
-  try { rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; } catch (e) { rem = 16; }
-  var cap = 20 * rem;
+  var rem = tradeSearchRem();
+  var stacked = !!(head.classList && head.classList.contains('search-top'));
+  // A row of its own can take a wider field: phones fill the whole row.
+  var cap = (stacked ? 24 : 20) * rem;
+  var selecting = !!(head.classList && head.classList.contains('is-selecting'));
   // Left bound: the nearest visible control before the slot on the same
   // row (plus a gap), else the header's own left edge.
   var bound = h.left;
   for (var prev = wrap.previousElementSibling; prev; prev = prev.previousElementSibling) {
-    // Slots kept invisible (the selection count + Action) still count.
     if (!prev.getBoundingClientRect) continue;
+    // The row break is not a control (stacked, it sits between the rows).
+    if (prev.classList && prev.classList.contains('trades-head-break')) continue;
+    // Slots kept invisible (the selection count + Action) still count, except
+    // on the stacked search row outside selection mode: there the field may
+    // cover them, and entering selection mode re-lays it out (full render).
+    if (stacked && !selecting && prev.classList && prev.classList.contains('is-idle')) continue;
     var pr = prev.getBoundingClientRect();
     if (!(pr.width > 0) || !(pr.height > 0)) continue;
     if (pr.bottom <= w.top || pr.top >= w.bottom) break; // another row: whole row is free
@@ -362,6 +397,50 @@ function layoutTradeSearch(wrap) {
   wrap.style.setProperty('--trade-search-w', Math.max(w.width, Math.floor(width)) + 'px');
 }
 
+function tradeSearchRem() {
+  var rem = 16;
+  try { rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16; } catch (e) { rem = 16; }
+  return rem;
+}
+
+// Header arrangement, decided by measurement after every paint and resize:
+// the single row (title, Select, selection slots … search, Filter, + Ledger,
+// + Record) stays when it fits on one line AND leaves the field at least
+// TRADE_SEARCH_MIN_ROOM_REM to open leftwards. Otherwise (phones, narrow
+// windows) the head takes .search-top: the selection slots and the
+// magnifier move onto their own top row, right-aligned, where the field can
+// open leftwards across the row; title + Select share the row below with
+// Filter / + Ledger. The decision reads only fixed-size slots (the closed
+// magnifier slot, the always-reserved selection slots), never the search or
+// selection state, so no click can flip it.
+var TRADE_SEARCH_MIN_ROOM_REM = 12;
+function layoutTradeHead(head) {
+  if (!head || !head.getBoundingClientRect || !head.classList) return;
+  var wrap = head.querySelector('.trade-search');
+  if (!wrap || !wrap.getBoundingClientRect) { head.classList.remove('search-top'); return; }
+  var was = head.classList.contains('search-top');
+  if (was) head.classList.remove('search-top');
+  var h = head.getBoundingClientRect();
+  var w = wrap.getBoundingClientRect();
+  if (!(h.width > 0) || !(w.width > 0)) { if (was) head.classList.add('search-top'); return; }
+  var oneRow = true;
+  var bound = h.left;
+  var kids = head.children;
+  for (var i = 0; i < kids.length; i++) {
+    var k = kids[i];
+    if (k === wrap || !k.getBoundingClientRect) continue;
+    var r = k.getBoundingClientRect();
+    if (!(r.width > 0) || !(r.height > 0)) continue;
+    if (r.bottom <= w.top || r.top >= w.bottom) { oneRow = false; break; }
+    // Controls before the slot bound the field (search comes after them in
+    // the DOM, so a left edge before its own is "before").
+    if (r.right <= w.left && r.right > bound) bound = r.right;
+  }
+  var room = w.right - (bound === h.left ? bound : bound + 0.6 * tradeSearchRem());
+  var stack = !oneRow || room < TRADE_SEARCH_MIN_ROOM_REM * tradeSearchRem();
+  if (stack) head.classList.add('search-top');
+}
+
 // Remember a focused search field before account-detail rebuilds the page.
 function captureTradeSearchFocus(host, accountId) {
   tradeSearchRefocus = null;
@@ -373,9 +452,12 @@ function captureTradeSearchFocus(host, accountId) {
   } catch (e) { tradeSearchRefocus = null; }
 }
 
-// After every paint: size open fields, and give focus + caret back to a
-// field that was focused before the rebuild.
+// After every paint: pick the header arrangement, size open fields, and
+// give focus + caret back to a field that was focused before the rebuild.
 function syncTradeSearch() {
+  var heads;
+  try { heads = document.querySelectorAll('#account-detail .section-head.trades-head'); } catch (e) { heads = []; }
+  for (var h = 0; h < heads.length; h++) layoutTradeHead(heads[h]);
   var wraps;
   try { wraps = document.querySelectorAll('#account-detail .trade-search.is-open'); } catch (e) { return; }
   for (var i = 0; i < wraps.length; i++) layoutTradeSearch(wraps[i]);

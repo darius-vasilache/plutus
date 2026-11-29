@@ -33,14 +33,9 @@
      the type filter sits right next to + Record instead of stacking left. */
   #account-detail .section-head { flex-direction: row; flex-wrap: wrap; align-items: center; }
   #account-detail .section-head .section-title { flex: 1 1 auto; }
-  /* Trades header on phones: two rows from the first paint. Row 1 holds
-     the title, Select and (while selecting) the count + Action; row 2
-     holds the tools, right-aligned. A zero-height full-width break splits
-     them (its height is the row spacing, so row-gap is 0), so no click can
-     push a tool onto another row later. */
-  #account-detail .section-head.trades-head { row-gap: 0; }
+  /* Trades header on phones: always stacked (.search-top, see
+     css/accounts.css), so the title keeps its natural width. */
   #account-detail .section-head.trades-head .section-title { flex: 0 0 auto; }
-  #account-detail .section-head.trades-head .trades-head-break { display: block; flex: 0 0 100%; height: 0.6rem; }
   .section-actions { flex-wrap: wrap; }
   .section-actions button { flex: 1 1 auto; min-height: 2.75rem; }
   .account-card { flex-wrap: nowrap; align-items: center; gap: 0.7rem; padding: 0.7rem 0.8rem; min-height: 4.2rem; }

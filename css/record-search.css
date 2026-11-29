@@ -5,7 +5,9 @@
    stays one circle wide; js/ui/record-search.js sets --trade-search-w to
    the room on the left (capped), or flips it to open rightwards when the
    slot wrapped to the start of a row. Transitions run only on a toggle
-   (.is-anim), never when a repaint rebuilds an already-open field. */
+   (.is-anim), never when a repaint rebuilds an already-open field. Where
+   one header row leaves too little room on the left, the magnifier moves
+   onto a top row of its own (.search-top, css/accounts.css). */
 
 #account-detail .section-head .trade-search {
   position: relative;
@@ -116,9 +118,9 @@
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font-size: 1.1rem;
-  line-height: 1;
+  line-height: 0;
 }
+.trade-search .trade-search-clear svg { display: block; }
 /* Hover tints only where a pointer hovers: on touch screens :hover sticks
    to the last tapped control. */
 @media (hover: hover) {
