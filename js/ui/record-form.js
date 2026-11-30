@@ -452,7 +452,7 @@ function syncTradeTypeUIBase() {
         if (a.id === fromId) return;
         var o = document.createElement('option');
         o.value = a.id;
-        o.textContent = a.name + ' · ' + String(a.ticker).toUpperCase();
+        o.textContent = accountPickLabel(a);
         toSel.appendChild(o);
         if (a.id === prevTo) curKept = true;
       });
@@ -568,7 +568,7 @@ function openPrefillTrade(accountId, lockIt, presetType) {
     accounts.forEach(function (a) {
       var opt = document.createElement('option');
       opt.value = a.id;
-      opt.textContent = a.name + ' · ' + String(a.ticker).toUpperCase();
+      opt.textContent = accountPickLabel(a);
       sel.appendChild(opt);
     });
     sel.value = target.id;
@@ -610,7 +610,7 @@ function openEditTrade(tradeId) {
     accounts.forEach(function (a) {
       var opt = document.createElement('option');
       opt.value = a.id;
-      opt.textContent = a.name + ' · ' + String(a.ticker).toUpperCase();
+      opt.textContent = accountPickLabel(a);
       sel.appendChild(opt);
     });
     sel.value = srcTr.accountId || accounts[0].id;

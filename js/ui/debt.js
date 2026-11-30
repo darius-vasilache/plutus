@@ -49,7 +49,7 @@ function debtCollateralRow(list, accounts, allocation) {
   (accounts || []).forEach(function (account) {
     var option = document.createElement('option');
     option.value = account.id;
-    option.textContent = account.name + ' · ' + String(account.ticker || '').toUpperCase();
+    option.textContent = accountPickLabel(account);
     if (allocation && allocation.accountId === account.id) option.selected = true;
     select.appendChild(option);
   });
@@ -622,7 +622,7 @@ function buildDebtPositionsSection(st, account, members, host, stats, financial)
     if (scope.length > 1) {
       var ownerTitle = document.createElement('p');
       ownerTitle.className = 'debt-owner-title';
-      ownerTitle.textContent = owner.name + ' · ' + String(owner.ticker || '').toUpperCase();
+      ownerTitle.textContent = accountPickLabel(owner);
       body.appendChild(ownerTitle);
     }
     positions.forEach(function (position) {

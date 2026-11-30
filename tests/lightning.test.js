@@ -474,4 +474,10 @@ assert.equal(d.get('b'), 1000000n);
   assert.equal(L(null), true, 'a BTC hash with no record context keeps the link');
 }
 
+// --- Pickers: a Lightning wallet named like its parent stays distinguishable ---
+assert.equal(C.accountPickLabel(acc('a', 'BTC', { name: 'Spending' })), 'Spending · BTC');
+assert.equal(C.accountPickLabel(acc('b', 'BTC', { name: 'Spending', lightning: { parentId: 'a' } })), 'Spending · BTC (Lightning)');
+assert.equal(C.accountPickLabel(acc('c', 'eth', { name: 'Hot' })), 'Hot · ETH');
+assert.equal(C.accountPickLabel(null), '');
+
 console.log('lightning tests passed');
