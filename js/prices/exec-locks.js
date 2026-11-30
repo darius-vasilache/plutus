@@ -107,7 +107,7 @@ function freezeExecLock(tradeId, symbol, date, mainU, kind) {
     });
     if (!found) return;
     try { saveStateGuarded(st); } catch (e) { return; }
-    try { render(); } catch (e) { /* paint stays, next render picks it up */ }
+    try { paintWhenIdle(); } catch (e) { /* paint stays, next render picks it up */ }
   }
   // A live global override already serves this trade's Exec row: never stamp
   // a live price as a historical quote.
