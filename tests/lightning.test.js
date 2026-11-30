@@ -405,4 +405,21 @@ assert.equal(d.get('b'), 1000000n);
   assert.equal(C.mergePositionRows([{ symbol: 'BTC', qtyHeld: 1, avgEntry: 1, marketValue: null, unrealized: null, realized: 2, lots: [] }])[0].totalPL, 2, 'an unknown price stays unknown');
 }
 
+// --- Regular records touching a wallet ---
+{
+  const s11 = freshState();
+  const o = C.lightningOpenChannel(s11, { parentId: 'btc', funder: 'self', date: '2026-02-01', amountSats: '10000', fundingTxid: TX });
+  const W11 = o.walletId;
+  const mk = (extra) => Object.assign({ id: 'd' + Math.random(), symbol: 'BTC', total: 0, currency: 'EUR', fee: 0, feeCurrency: 'EUR', date: '2026-02-05' }, extra);
+  assert.equal(C.lightningDraftError(s11, mk({ type: 'expense', accountId: W11, qty: C.satsToBtc('9999.999') })), null, 'msat payments fit the balance');
+  assert.match(String(C.lightningDraftError(s11, mk({ type: 'expense', accountId: W11, qty: C.satsToBtc('10000.001') }))), /Not enough in Lightning/, 'one msat over is refused');
+  assert.match(String(C.lightningDraftError(s11, mk({ type: 'income', accountId: W11, qty: 0.0001, date: '2026-01-15' }))), /before its first channel opened/);
+  assert.match(String(C.lightningDraftError(s11, mk({ type: 'transfer', accountId: W11, qty: C.satsToBtc('5000.5'), networkFee: 0, outputs: [{ toAccountId: 'cold', qty: C.satsToBtc('5000.5') }] }))), /whole sats/);
+  assert.equal(C.lightningDraftError(s11, mk({ type: 'transfer', accountId: W11, qty: C.satsToBtc('5000.5'), networkFee: C.satsToBtc('0.5'), outputs: [{ toAccountId: 'cold', qty: C.satsToBtc('5000') }] })), null, 'the msat part as fee: fine');
+  assert.equal(C.lightningDraftError(s11, mk({ type: 'buy', accountId: 'btc', qty: 1, total: 1 })), null, 'records away from Lightning are not checked here');
+  // A shortfall that predates the change never blocks it.
+  s11.trades.push(mk({ id: 'old', type: 'sell', accountId: 'btc', qty: 5, total: 1, date: '2026-01-02' }));
+  assert.equal(C.lightningDraftError(s11, mk({ type: 'expense', accountId: W11, qty: C.satsToBtc('1') })), null);
+}
+
 console.log('lightning tests passed');

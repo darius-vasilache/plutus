@@ -581,3 +581,113 @@ function addLightningWallet(parentId) {
   navTo(made.id);
   render();
 }
+
+// --- Sats inputs inside a Lightning wallet ---
+// While the record dialog is on a Lightning wallet, its quantity inputs show
+// and take sats, but every reader in the app still gets BTC: the inputs'
+// `value` is wrapped (getter: sats text -> exact BTC text; setter: BTC ->
+// sats text), so the form logic, previews and validation run unchanged.
+var lnSatsOn = false;
+var LN_SATS_INPUT_IDS = ['t-qty', 't-selfrecv', 't-networkfee'];
+var lnNativeValue = null;
+
+// Exact decimal shifts, no float: '1234.567' sats <-> '0.00001234567' BTC.
+// Anything that is not a plain number passes through untouched (the form's
+// own validation reports it).
+function lnSatsTextToBtcText(raw) {
+  var s = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (s === '') return s;
+  if (!/^\d+(\.\d+)?$/.test(s) || s.length > 60) return s;
+  var sc = exactScaledOf(s, 22);
+  if (sc === null) return s;
+  return exactToStringTrim(sc, 30);
+}
+function lnBtcTextToSatsText(raw) {
+  var s = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (s === '') return s;
+  var sc = exactScaledOf(s, 30);
+  if (sc === null) return s;
+  return exactToStringTrim(sc, 22);
+}
+
+function lnInstallSatsValue(el) {
+  if (!el || el.__lnSats) return;
+  if (!lnNativeValue) {
+    try { lnNativeValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value'); } catch (e) { lnNativeValue = null; }
+  }
+  if (!lnNativeValue || !lnNativeValue.get || !lnNativeValue.set) return;
+  var nat = lnNativeValue;
+  try {
+    Object.defineProperty(el, 'value', {
+      configurable: true,
+      get: function () { var v = nat.get.call(this); return lnSatsOn ? lnSatsTextToBtcText(v) : v; },
+      set: function (v) { nat.set.call(this, lnSatsOn ? lnBtcTextToSatsText(v) : v); }
+    });
+    el.__lnSats = true;
+  } catch (e) { /* the input keeps native behavior */ }
+}
+
+function lnInstallRowSats(row) {
+  if (!row || !row.querySelectorAll) return;
+  Array.prototype.forEach.call(row.querySelectorAll('.rec-qty, .rec-fee, .src-qty, .src-fee'), function (el) {
+    lnInstallSatsValue(el);
+    lnSatsPlaceholder(el);
+  });
+}
+
+function lnSatsInputs() {
+  var list = [];
+  LN_SATS_INPUT_IDS.forEach(function (id) { var el = document.getElementById(id); if (el) list.push(el); });
+  Array.prototype.forEach.call(document.querySelectorAll('#trade-form .rec-qty, #trade-form .rec-fee, #trade-form .src-qty, #trade-form .src-fee'), function (el) { list.push(el); });
+  return list;
+}
+
+function lnSatsPlaceholder(el) {
+  if (!el) return;
+  if (!el.hasAttribute('data-ph-btc')) el.setAttribute('data-ph-btc', el.getAttribute('placeholder') || '');
+  el.setAttribute('placeholder', lnSatsOn ? 'sats, e.g. 21000' : el.getAttribute('data-ph-btc'));
+}
+
+// The type-option texts and labels that read differently in a wallet.
+var LN_TYPE_TEXT = {
+  income: ['Income (reward / airdrop)', 'Receive payment (income)'],
+  expense: ['Expense / fee', 'Send payment / fee (expense)'],
+  transfer: ['Transfer (self move + gas)', 'Transfer (to another wallet, swap out)']
+};
+var LN_LABEL_SATS = { 't-qty-label': 1, 't-selfrecv-label': 1 };
+
+// Called at the end of every record-form type sync: switches the sats
+// layer on or off with the selected account and converts typed values so
+// their meaning never changes (1000 sats stay 1000 sats, shown as BTC).
+function lnSyncSatsMode() {
+  LN_SATS_INPUT_IDS.forEach(function (id) { lnInstallSatsValue(document.getElementById(id)); });
+  var acc = null;
+  try { acc = accountById(peekState(), uiVal('t-account', '')); } catch (e) { acc = null; }
+  var want = isLightningAccount(acc) && uiVal('t-side', 'buy') !== 'channel';
+  if (want !== lnSatsOn) {
+    var inputs = lnSatsInputs();
+    var asBtc = inputs.map(function (el) { return el.value; }); // read in the old unit, as BTC
+    lnSatsOn = want;
+    inputs.forEach(function (el, i) { el.value = asBtc[i]; }); // write back in the new unit
+  }
+  lnSatsInputs().forEach(lnSatsPlaceholder);
+  var side = document.getElementById('t-side');
+  if (side && side.options) {
+    Array.prototype.forEach.call(side.options, function (o) {
+      var t = LN_TYPE_TEXT[o.value];
+      if (t && !(o.value === 'transfer' && side.options.length === 3)) o.textContent = t[lnSatsOn ? 1 : 0];
+    });
+  }
+  Object.keys(LN_LABEL_SATS).forEach(function (id) {
+    var lab = document.getElementById(id);
+    if (!lab || !lab.firstChild || lab.firstChild.nodeType !== 3) return;
+    // The type sync rewrites these labels every time, so only the sats
+    // wording is added here (and dropped with the unit it replaces).
+    var txt = lab.firstChild.nodeValue.replace(/ \(sats\)$/, '');
+    lab.firstChild.nodeValue = lnSatsOn ? txt.replace(/\s*\(in [A-Z0-9._-]+\)/, '') + ' (sats)' : txt;
+  });
+  var nf = document.querySelector('label[for="t-networkfee"]');
+  if (nf && nf.firstChild && nf.firstChild.nodeType === 3) {
+    nf.firstChild.nodeValue = lnSatsOn ? 'Transfer fees (sats)' : 'Transfer fees (in same asset)';
+  }
+}

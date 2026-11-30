@@ -210,7 +210,14 @@ function syncSwapTxUI(isSwap, fromTicker, toTicker) {
   }
 }
 
+// Type sync plus the Lightning sats layer (js/ui/lightning-form.js), which
+// must follow every change of account or type.
 function syncTradeTypeUI() {
+  syncTradeTypeUIBase();
+  try { lnSyncSatsMode(); } catch (e) { /* amounts stay in the asset */ }
+}
+
+function syncTradeTypeUIBase() {
   var sideEl = document.getElementById('t-side');
   var type = sideEl ? sideEl.value : 'buy';
   function setHidden(id, hide) { var el = document.getElementById(id); if (el) el.hidden = !!hide; }

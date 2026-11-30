@@ -211,8 +211,17 @@ function lightningCheck(st, accountIds, newRecords) {
       if (end && t.date > end) return w.name + ' has a record on ' + fmtDateDmy(t.date) + ', after its last channel closed.';
     }
   }
-  return lnShortfallError(st, lightningExactShortfall(trades, accountIds));
+  var hit = lightningExactShortfall(trades, accountIds);
+  // Older data the engines already clamp (an oversell recorded long ago)
+  // must not block unrelated saves: only a shortfall this change brings in
+  // counts.
+  if (hit && lnBaselineTrades && lightningExactShortfall(lnBaselineTrades, accountIds)) return null;
+  return lnShortfallError(st, hit);
 }
+
+// The trades as they were before the running operation (set by lnAtomic and
+// lightningDraftError), for the pre-existing-shortfall rule above.
+var lnBaselineTrades = null;
 
 function lnValidDate(d) {
   return isValidDateStr(d) && !isFutureEverywhereDateStr(d);
@@ -612,7 +621,9 @@ function lightningLockedCloses(st, accountIds, asOf) {
 function lnAtomic(st, fn) {
   var snap = JSON.stringify({ a: st.accounts || [], t: st.trades || [] });
   var res;
+  lnBaselineTrades = (st.trades || []).slice();
   try { res = fn(); } catch (e) { res = { error: 'Something went wrong — nothing was changed.' }; }
+  lnBaselineTrades = null;
   if (res && res.error) {
     var back = JSON.parse(snap);
     st.accounts = back.a;
@@ -625,3 +636,24 @@ function lightningSpliceChannel(st, input) { return lnAtomic(st, function () { r
 function lightningCloseChannel(st, input) { return lnAtomic(st, function () { return lnCloseChannelImpl(st, input); }); }
 function lightningDeleteEvent(st, channelId, action, spliceId) { return lnAtomic(st, function () { return lnDeleteEventImpl(st, channelId, action, spliceId); }); }
 function lightningArchiveWallet(st, walletId, date) { return lnAtomic(st, function () { return lnArchiveWalletImpl(st, walletId, date); }); }
+
+// A record saved through the regular record form (a payment in a wallet, a
+// transfer into or out of one): the Lightning guardrails for it. Null when
+// it touches no Lightning wallet or passes; otherwise the error text.
+function lightningDraftError(st, trade, editingId) {
+  if (!trade || ledgerSym(trade) !== 'BTC') return null;
+  var ids = [trade.accountId];
+  if (trade.type === 'transfer') ids = ids.concat(transferSourceIds(trade), transferDestIds(trade));
+  var touchesLn = ids.some(function (id) { return isLightningAccount(accountById(st, id)); });
+  if (!touchesLn) return null;
+  var trades = [];
+  var placed = false;
+  (st.trades || []).forEach(function (t) {
+    if (editingId && t && t.id === editingId) { trades.push(trade); placed = true; return; }
+    trades.push(t);
+  });
+  if (!placed) trades.push(trade);
+  var copy = { accounts: st.accounts, trades: trades, settings: st.settings };
+  lnBaselineTrades = st.trades || [];
+  try { return lightningCheck(copy, ids.filter(Boolean), [trade]); } finally { lnBaselineTrades = null; }
+}

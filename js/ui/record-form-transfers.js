@@ -143,6 +143,7 @@ function addRecipientRow(data) {
     '<label class="rec-spend-wrap" hidden><input type="checkbox" class="rec-spend" checked> Spend (counts as expense — untick for a neutral hand-over)</label>' +
     '<button type="button" class="rec-remove quiet">Remove</button>';
   list.appendChild(row);
+  try { lnInstallRowSats(row); } catch (eS) { /* amounts stay in the asset */ }
   function changed() { try { syncRecipientRowMode(row); } catch (e) { /* ignore */ } try { refreshSourceAccounts(); } catch (e) { /* ignore */ } try { syncTransferFeePreview(); } catch (e) { /* ignore */ } }
   var kind = row.querySelector('.rec-kind');
   if (kind) kind.addEventListener('change', function () { try { refreshRecipientAccounts(); } catch (e) { /* ignore */ } changed(); });
@@ -292,6 +293,7 @@ function addSourceRow(data) {
     '<label class="src-auto-wrap"><input type="checkbox" class="src-auto" checked> Auto fee</label>' +
     '</div>';
   list.appendChild(row);
+  try { lnInstallRowSats(row); } catch (eS) { /* amounts stay in the asset */ }
   function changed() { try { syncSourceRowMode(row); } catch (e) { /* ignore */ } try { refreshSourceAccounts(); refreshRecipientAccounts(); } catch (e) { /* ignore */ } try { syncTransferFeePreview(); } catch (e) { /* ignore */ } }
   var acct = row.querySelector('.src-account');
   if (acct) acct.addEventListener('change', changed);
