@@ -191,4 +191,195 @@ assert.equal(C.isValidImportTrade(tr, ['btc', 'w1'], loaded.accounts), true);
 assert.equal(C.isValidImportTrade(Object.assign({}, tr, { channel: { walletId: 'w1' } }), ['btc', 'w1'], loaded.accounts), false);
 assert.equal(C.isValidImportTrade({ type: 'buy', symbol: 'BTC', date: '2026-03-01', qty: 1, total: 100, currency: 'EUR', accountId: 'btc' }, ['btc']), true, 'plain buys still validate');
 
+// --- Channel bookkeeping ---
+function freshState() {
+  return {
+    settings: { mainCurrency: 'EUR', costMethod: 'fifo' }, priceOverrides: {},
+    accounts: [acc('btc', 'BTC'), acc('cold', 'BTC'), acc('eth', 'ETH')],
+    trades: [{ id: 'seed', type: 'buy', symbol: 'BTC', qty: 1, total: 50000, currency: 'EUR', date: '2026-01-01', accountId: 'btc', fee: 0, feeCurrency: 'EUR' }]
+  };
+}
+const bal = (st, id, date) => C.lightningBalanceAt(st.trades, id, date || null);
+const sats = n => BigInt(Math.round(n * 1000)); // sats -> msat for expectations
+let st = freshState();
+let r = C.lightningOpenChannel(st, { parentId: 'btc', funder: 'self', date: '2026-02-01', amountSats: '1000000', onchainFeeSats: '1500',
+  peer: 'ACINQ', fundingTxid: TX, fundingVout: '1', newWalletName: '' });
+assert.equal(r.error, undefined, r.error);
+const W = r.walletId, CH = r.channelId;
+assert.equal(r.walletCreated, true);
+let wa = st.accounts.find(a => a.id === W);
+assert.equal(wa.name, 'Lightning');
+assert.equal(wa.lightning.parentId, 'btc');
+assert.equal(wa.lightning.channels[0].fundingVout, 1);
+assert.equal(bal(st, W), sats(1000000), 'the contribution lands in the wallet');
+assert.equal(bal(st, 'btc'), sats(100000000 - 1001500), 'contribution + on-chain fee leave on-chain');
+const openRec = st.trades.find(t => t.channel && t.channel.action === 'open');
+assert.equal(openRec.type, 'transfer');
+assert.equal(openRec.txid, TX);
+assert.equal(openRec.networkFee, 0.000015);
+assert.equal(C.isValidImportTrade(openRec, st.accounts.map(a => a.id), st.accounts), true, 'channel records are ordinary valid records');
+
+// Duplicate open: same outpoint anywhere -> error; same txid other output -> fine (batch).
+// (A failed operation leaves its copy half-done: callers never save it.)
+const copy = x => JSON.parse(JSON.stringify(x));
+let st2 = copy(st);
+r = C.lightningOpenChannel(st2, { parentId: 'btc', funder: 'self', date: '2026-02-02', amountSats: '1000', fundingTxid: TX, fundingVout: '1', walletId: W });
+assert.match(r.error, /already used/);
+r = C.lightningOpenChannel(copy(st), { parentId: 'btc', funder: 'self', date: '2026-02-02', amountSats: '1000', fundingTxid: TX, newWalletName: 'Other' });
+assert.match(r.error, /already used|do not fit/, 'a bare txid clashes with a known outpoint of it');
+r = C.lightningOpenChannel(st, { parentId: 'btc', funder: 'self', date: '2026-02-02', amountSats: '1000', fundingTxid: TX, fundingVout: '2', walletId: W });
+assert.equal(r.error, undefined, 'batch open: another output of the same tx');
+
+// Input errors
+for (const [inp, re] of [
+  [{ funder: 'self', amountSats: '0' }, /how many sats/],
+  [{ funder: 'self', amountSats: '1000.5' }, /whole sats/],
+  [{ funder: 'self', amountSats: '1000', onchainFeeSats: 'x' }, /in sats/],
+  [{ funder: 'self', amountSats: '1000', fundingTxid: undefined }, /transaction id or the channel id/],
+  [{ funder: 'self', amountSats: '1000', fundingTxid: 'zz' }, /64 hexadecimal/],
+  [{ funder: 'self', amountSats: '1000', scid: '1-2-3' }, /834567x1234x1/],
+  [{ funder: 'peer', amountSats: '1000', peerAmountSats: '5000' }, /moves nothing/],
+  [{ funder: 'peer', peerAmountSats: '' }, /peer funded/],
+  [{ funder: 'self', amountSats: '200000000' }, /Not enough in btc/],
+  [{ funder: 'self', amountSats: '1000', date: '2999-01-01' }, /valid date/],
+  [{ funder: 'bank', amountSats: '1000' }, /who funded/],
+  [{ funder: 'self', amountSats: '1000', sourceId: 'eth' }, /on-chain BTC account/],
+  [{ funder: 'self', amountSats: '1000', walletId: 'btc' }, /Lightning wallets/]
+]) {
+  const s3 = freshState();
+  const res = C.lightningOpenChannel(s3, Object.assign({ parentId: 'btc', date: '2026-02-01', fundingTxid: TX2 }, inp));
+  assert.match(String(res.error), re, JSON.stringify(inp));
+}
+
+// Payments inside the wallet carry msat.
+st.trades.push({ id: 'pay1', type: 'expense', symbol: 'BTC', qty: C.satsToBtc('1234.567'), total: 0, currency: 'EUR', date: '2026-02-10', accountId: W });
+assert.equal(bal(st, W), sats(1001000) - 1234567n, 'the batch channel added 1000 sats');
+
+// Splice in from cold storage, splice out paid to someone.
+st.trades.push({ id: 'coldbuy', type: 'buy', symbol: 'BTC', qty: 0.5, total: 20000, currency: 'EUR', date: '2026-01-02', accountId: 'cold', fee: 0, feeCurrency: 'EUR' });
+r = C.lightningSpliceChannel(st, { channelId: CH, date: '2026-03-01', direction: 'in', amountSats: '500000', onchainFeeSats: '700', accountId: 'cold', fundingTxid: TX2, fundingVout: '0' });
+assert.equal(r.error, undefined, r.error);
+const SP1 = r.spliceId;
+assert.equal(bal(st, W), sats(1501000) - 1234567n);
+assert.equal(bal(st, 'cold'), sats(50000000 - 500700));
+r = C.lightningSpliceChannel(st, { channelId: CH, date: '2026-03-05', direction: 'out', amountSats: '100000', onchainFeeSats: '300', accountId: '', payee: 'Bob' });
+assert.equal(r.error, undefined, r.error);
+const SP2 = r.spliceId;
+assert.equal(bal(st, W), sats(1501000 - 100300) - 1234567n);
+r = C.lightningSpliceChannel(copy(st), { channelId: CH, date: '2026-01-15', direction: 'in', amountSats: '1', accountId: 'cold' });
+assert.match(r.error, /do not fit/, 'a splice never lands before the open');
+r = C.lightningSpliceChannel(copy(st), { channelId: CH, date: '2026-02-15', direction: 'in', amountSats: '1', accountId: 'cold' });
+assert.equal(r.error, undefined, 'a backdated splice slots in by date');
+r = C.lightningSpliceChannel(copy(st), { channelId: CH, date: '2026-03-06', direction: 'in', amountSats: '1', accountId: 'cold', fundingTxid: TX, fundingVout: '1' });
+assert.match(r.error, /already used|do not fit/, 'a splice never reuses an id');
+wa = st.accounts.find(a => a.id === W);
+const chNow = wa.lightning.channels.find(c => c.id === CH);
+assert.equal(C.lightningChannelCapacity(st, wa, chNow), sats(1500000 - 100300));
+
+// Close: whole wallet balance leaves, whole sats arrive, the rest is close cost.
+const leaves = C.btcToSatsText(C.exactToStringTrim(bal(st, W), 11)); // all of it (the batch channel holds 1000 sats too)
+r = C.lightningCloseChannel(st, { channelId: CH, date: '2026-04-01', kind: 'coop', by: 'self', leavesSats: '1398465.433', arrivesSats: '1397800', destId: 'cold', txid: 'c'.repeat(64) });
+assert.equal(r.error, undefined, r.error);
+assert.equal(bal(st, 'cold'), sats(50000000 - 500700 + 1397800));
+const closeRec = st.trades.find(t => t.channel && t.channel.action === 'close');
+assert.equal(closeRec.networkFee, C.satsToBtc('665.433'), 'close cost = what left - what arrived');
+assert.equal(bal(st, W), sats(1000), 'the batch channel keeps its sats');
+r = C.lightningCloseChannel(st, { channelId: CH, date: '2026-04-02', kind: 'coop', by: 'self', leavesSats: '1', arrivesSats: '0' });
+assert.match(r.error, /already closed/);
+// The other (batch) channel is still open: the wallet keeps accepting records.
+assert.equal(C.lightningWalletStatus(wa, '2026-05-01'), 'active');
+assert.equal(leaves, '1399465.433');
+
+// Arrivals on-chain are whole sats; leaving more than the wallet holds fails.
+let s4 = JSON.parse(JSON.stringify(st));
+const ch2 = s4.accounts.find(a => a.id === W).lightning.channels.find(c => c.id !== CH).id;
+assert.match(C.lightningCloseChannel(s4, { channelId: ch2, date: '2026-04-05', kind: 'coop', by: 'peer', leavesSats: '1000', arrivesSats: '900.5', destId: 'btc' }).error, /whole sats/);
+s4 = JSON.parse(JSON.stringify(st));
+assert.match(C.lightningCloseChannel(s4, { channelId: ch2, date: '2026-04-05', kind: 'coop', by: 'peer', leavesSats: '5000', arrivesSats: '4000', destId: 'btc' }).error, /Not enough in Lightning/);
+
+// Force close: funds locked until a date, shown for the destination.
+s4 = JSON.parse(JSON.stringify(st));
+r = C.lightningCloseChannel(s4, { channelId: ch2, date: '2026-04-05', kind: 'force', by: 'peer', availableAt: '2026-04-12', leavesSats: '1000', arrivesSats: '800', destId: 'btc' });
+assert.equal(r.error, undefined, r.error);
+let w4 = s4.accounts.find(a => a.id === W);
+assert.equal(C.lightningChannelStatus(w4.lightning.channels.find(c => c.id === ch2), '2026-04-08'), 'closing');
+const locked = C.lightningLockedCloses(s4, ['btc'], '2026-04-08');
+assert.equal(locked.length, 1);
+assert.equal(locked[0].amount, sats(800));
+assert.equal(C.lightningLockedCloses(s4, ['btc'], '2026-04-12').length, 0);
+// All channels closed: nothing may be dated after the last close.
+assert.equal(C.lightningWalletStatus(w4, '2026-04-20'), 'closed');
+assert.equal(C.lightningWalletEndDate(w4), '2026-04-05');
+s4.trades.push({ id: 'late', type: 'income', symbol: 'BTC', qty: 0.00001, total: 0, currency: 'EUR', date: '2026-04-06', accountId: W });
+assert.match(C.lightningCheck(s4, [W], []), /after its last channel closed/);
+
+// Lost funds (nothing came back) and a penalty gain (more came back).
+let s5 = JSON.parse(JSON.stringify(st));
+r = C.lightningCloseChannel(s5, { channelId: ch2, date: '2026-04-05', kind: 'force', by: 'peer', leavesSats: '1000', arrivesSats: '0' });
+assert.equal(r.error, undefined, r.error);
+assert.equal(s5.trades.find(t => t.channel && t.channel.channelId === ch2 && t.channel.action === 'close').type, 'expense');
+s5 = JSON.parse(JSON.stringify(st));
+s5.trades.push({ id: 'tip', type: 'income', symbol: 'BTC', qty: C.satsToBtc('0.5'), total: 0, currency: 'EUR', date: '2026-04-04', accountId: W });
+r = C.lightningCloseChannel(s5, { channelId: ch2, date: '2026-04-05', kind: 'force', by: 'self', leavesSats: '1000.5', arrivesSats: '3000', destId: 'btc' });
+assert.equal(r.error, undefined, r.error);
+const before = bal(st, 'btc');
+assert.equal(bal(s5, 'btc') - before, sats(3000), 'exactly what came back lands on-chain');
+assert.equal(bal(s5, W), 0n, 'the channel balance (msat included) left the wallet');
+assert.equal(s5.trades.filter(t => t.channel && t.channel.action === 'close-surplus').length, 1);
+
+// Deleting events: later events first; the close reopens the channel.
+let s6 = JSON.parse(JSON.stringify(st));
+assert.match(C.lightningDeleteEvent(s6, CH, 'open').error, /later events/);
+assert.match(C.lightningDeleteEvent(s6, CH, 'splice-in', SP1).error, /later events/);
+assert.equal(C.lightningDeleteEvent(s6, CH, 'close').error, undefined);
+assert.equal(s6.accounts.find(a => a.id === W).lightning.channels.find(c => c.id === CH).close, undefined);
+assert.equal(C.lightningDeleteEvent(s6, CH, 'splice-out', SP2).error, undefined);
+assert.equal(C.lightningDeleteEvent(s6, CH, 'splice-in', SP1).error, undefined);
+assert.match(String(C.lightningDeleteEvent(s6, CH, 'open').error), /too little in Lightning/, 'the wallet payment would be unfunded');
+s6.trades = s6.trades.filter(t => t.id !== 'pay1');
+assert.equal(C.lightningDeleteEvent(s6, CH, 'open').error, undefined);
+assert.equal(C.lightningDeleteEvent(s6, ch2, 'open').walletDeleted, true, 'an empty auto-created wallet goes with its last channel');
+assert.equal(s6.accounts.some(a => a.id === W), false);
+assert.equal(s6.trades.some(t => t.channel), false);
+assert.equal(bal(s6, 'btc'), sats(100000000));
+
+// Editing an open keeps the channel, its id and later events.
+let s7 = JSON.parse(JSON.stringify(st));
+r = C.lightningOpenChannel(s7, { parentId: 'btc', channelId: CH, funder: 'self', date: '2026-02-01', amountSats: '1100000', onchainFeeSats: '1500', peer: 'ACINQ 2', fundingTxid: TX, fundingVout: '1' });
+assert.equal(r.error, undefined, r.error);
+assert.equal(r.channelId, CH);
+assert.equal(s7.accounts.find(a => a.id === W).lightning.channels.find(c => c.id === CH).peer, 'ACINQ 2');
+assert.equal(s7.trades.filter(t => t.channel && t.channel.channelId === CH && t.channel.action === 'open').length, 1);
+r = C.lightningOpenChannel(JSON.parse(JSON.stringify(st)), { parentId: 'btc', channelId: CH, funder: 'self', date: '2026-03-02', amountSats: '1100000', fundingTxid: TX, fundingVout: '1' });
+assert.ok(r.error, 'an open may not move after its splices');
+
+// Peer-funded channel with LSP fees: no on-chain move; fees need a balance.
+let s8 = freshState();
+r = C.lightningOpenChannel(s8, { parentId: 'btc', funder: 'peer', date: '2026-02-01', peerAmountSats: '2000000', lnFeeSats: '2500', scid: '850000x10x0' });
+assert.match(r.error, /Record the payment that funded those fees first/);
+s8 = freshState();
+r = C.lightningOpenChannel(s8, { parentId: 'btc', funder: 'peer', date: '2026-02-01', peerAmountSats: '2000000', scid: '850000x10x0' });
+assert.equal(r.error, undefined, r.error);
+assert.equal(bal(s8, r.walletId), 0n);
+assert.equal(bal(s8, 'btc'), sats(100000000));
+const pw = s8.accounts.find(a => a.id === r.walletId);
+assert.equal(C.lightningChannelCapacity(s8, pw, pw.lightning.channels[0]), sats(2000000));
+
+// Custodial wallet and archive.
+let s9 = freshState();
+const cw = C.lightningCreateWallet(s9, 'btc', 'Wallet of Satoshi', true);
+assert.equal(cw.lightning.custodial, true);
+assert.equal(C.lightningCreateWallet(s9, 'btc', 'Wallet of Satoshi', true).name, 'Wallet of Satoshi 2');
+assert.match(C.lightningCreateWallet(s9, 'eth', '', true).error, /on-chain BTC/);
+assert.equal(C.lightningArchiveWallet(s9, cw.id, '2026-03-01').error, undefined);
+assert.equal(C.lightningWalletStatus(s9.accounts.find(a => a.id === cw.id)), 'archived');
+assert.equal(C.lightningArchiveWallet(s9, cw.id, null).error, undefined);
+s9.trades.push({ id: 'dep', type: 'income', symbol: 'BTC', qty: 0.0001, total: 0, currency: 'EUR', date: '2026-02-01', accountId: cw.id });
+assert.match(C.lightningArchiveWallet(s9, cw.id, '2026-03-01').error, /empty wallet/);
+
+// Exact deltas for a multi-output transfer.
+const d = C.lightningTradeDeltas({ type: 'transfer', symbol: 'BTC', date: '2026-01-01', accountId: 'a', qty: '0.00001000001', networkFee: '0.00000000001', outputs: [{ toAccountId: 'b', qty: '0.00001' }] });
+assert.equal(d.get('a'), -1000001n);
+assert.equal(d.get('b'), 1000000n);
+
 console.log('lightning tests passed');
