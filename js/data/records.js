@@ -53,8 +53,8 @@ function swapAutoFiatValue(fromSym, fromQty, fromKind, toSym, toQty, toKind, dat
 
 // Transaction IDs are user-provided reference metadata, not validated hashes.
 // Accept any string (including short IDs, punctuation, spaces and exchange
-// references). BTC records may offer a mempool.space link; other assets only
-// expose the copy action. Missing values remain valid.
+// references). On-chain BTC records may offer a mempool.space link; Lightning
+// payments and other assets only expose the copy action. Missing values remain valid.
 function isValidTxid(v) {
   if (v === undefined || v === null) return true;
   return typeof v === 'string' || typeof v === 'number';

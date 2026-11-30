@@ -455,4 +455,23 @@ assert.equal(d.get('b'), 1000000n);
   assert.equal(C.lightningAccountDeleteBlock(s12, ['eth']), null);
 }
 
+// --- Record hashes: mempool.space only for on-chain BTC ---
+{
+  C.localStorage.setItem(C.STORAGE_KEY, JSON.stringify({
+    settings: {}, priceOverrides: {}, trades: [],
+    accounts: [onchain, acc('ln', 'BTC', { lightning: { parentId: 'btc', channels: [], custodial: true } }), acc('eth', 'ETH')]
+  }));
+  assert.ok(C.isLightningAccount(C.accountById(C.peekState(), 'ln')), 'the wallet survives storage');
+  const L = (rec, sym) => C.txidLinksToExplorer(rec, sym || 'BTC');
+  assert.equal(L({ type: 'buy', accountId: 'btc' }), true, 'on-chain BTC links to mempool');
+  assert.equal(L({ type: 'expense', accountId: 'ln' }), false, 'a Lightning payment hash has no explorer');
+  assert.equal(L({ type: 'income', accountId: 'ln' }), false);
+  assert.equal(L({ type: 'transfer', accountId: 'btc', toAccountId: 'ln', qty: 0.1 }), false, 'a move into a wallet without a channel is a Lightning payment');
+  assert.equal(L({ type: 'transfer', accountId: 'ln', toAccountId: 'btc', qty: 0.1 }), false);
+  assert.equal(L({ type: 'transfer', accountId: 'btc', toAccountId: 'ln', qty: 0.1, channel: { walletId: 'ln', channelId: 'c1', action: 'open' } }), true,
+    'channel records carry the on-chain funding / closing hash');
+  assert.equal(L({ type: 'buy', accountId: 'eth' }, 'ETH'), false, 'other assets never link');
+  assert.equal(L(null), true, 'a BTC hash with no record context keeps the link');
+}
+
 console.log('lightning tests passed');

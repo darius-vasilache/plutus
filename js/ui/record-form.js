@@ -68,7 +68,7 @@ function buildTradeForm() {
     '</div>' +
     '<label for="t-note">Note (optional)</label>' +
     '<textarea id="t-note" rows="3" autocomplete="off" placeholder="e.g. monthly savings"></textarea>' +
-    '<div id="t-txid-row"><label for="t-txid" id="t-txid-label">Transaction ID (optional)' + infoPill('Optional — saved with the record; BTC hashes link to mempool.space, other assets get a copy button.', 't-txid-hint') + '</label>' +
+    '<div id="t-txid-row"><label for="t-txid" id="t-txid-label">Transaction ID (optional)' + infoPill('Optional — saved with the record; on-chain BTC hashes link to mempool.space, Lightning payments and other assets get a copy button.', 't-txid-hint') + '</label>' +
     '<input id="t-txid" autocomplete="off" spellcheck="false" placeholder="e.g. paste the tx hash"></div>' +
     '<div id="t-txid-to-row" hidden><label for="t-txid-to" id="t-txid-to-label">Received TX ID</label>' +
     '<input id="t-txid-to" autocomplete="off" spellcheck="false" placeholder="Optional — paste the tx hash"></div>' +
@@ -203,8 +203,8 @@ function syncSwapTxUI(isSwap, fromTicker, toTicker) {
   var pill = document.getElementById('t-txid-hint');
   if (pill) {
     var tip = isSwap
-      ? 'Optional — one hash for each side of the swap. Bitcoin hashes link to mempool.space; other assets show the hash as text. Every hash has a copy button.'
-      : 'Optional — saved with the record; BTC hashes link to mempool.space, other assets get a copy button.';
+      ? 'Optional — one hash for each side of the swap. On-chain Bitcoin hashes link to mempool.space; Lightning payments and other assets show the hash as text. Every hash has a copy button.'
+      : 'Optional — saved with the record; on-chain BTC hashes link to mempool.space, Lightning payments and other assets get a copy button.';
     pill.setAttribute('data-info', tip);
     pill.setAttribute('aria-label', tip);
   }
