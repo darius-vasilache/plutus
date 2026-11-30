@@ -202,6 +202,7 @@ function renderAccountDetail(st, id) {
   menuBtn('Edit description', 'Edit description for', function () { startInlineDescriptionEdit(acc.id); });
   // Flat groups: mains and standalone accounts gain subs; members never do.
   if (!mainOf && !isLnWallet) menuBtn('Create sub-account', 'Create sub-account in', function () { createSubAccount(acc.id); });
+  if (lightningChannelEligible(acc)) menuBtn('Add Lightning wallet', 'Add a Lightning wallet to', function () { addLightningWallet(acc.id); });
   if (members.length) menuBtn('Ungroup', 'Ungroup', function () { ungroupMain(acc.id); });
   menuBtn('Delete', 'Delete', function () { deleteAccount(acc.id); });
   menu.appendChild(mbox);
@@ -441,7 +442,7 @@ function renderAccountDetail(st, id) {
   try {
     if (!rangeIssue && !isCashAccD) {
       if (isLnWallet) buildLightningChannelsSection(st, acc, host, dtrades);
-      else if (lnFold.length) buildLightningWalletsSection(st, acc, host, dtrades, [acc.id].concat(members.map(function (m) { return m.id; })), lnFold, (typeof pfDet !== 'undefined' && pfDet) ? pfDet.byAccount : null);
+      else if (lnFold.length || lightningLockedCloses(st, [acc.id]).length) buildLightningWalletsSection(st, acc, host, dtrades, [acc.id].concat(members.map(function (m) { return m.id; })), lnFold, (typeof pfDet !== 'undefined' && pfDet) ? pfDet.byAccount : null);
     }
   } catch (eLn) { /* Lightning never breaks the detail view */ }
   // Group mains: merged ledgers in the group currency plus sub-account

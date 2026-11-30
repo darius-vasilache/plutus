@@ -40,3 +40,38 @@
   .ln-split { gap: 0.3rem 0.9rem; }
 }
 .acct-ln-indicator { color: var(--amber); border-color: var(--amber-line); background: var(--amber-bg); }
+
+/* The Lightning channel record: its panel replaces the record form's fields
+   while the type is selected (the type, account and save button stay). */
+#trade-form.is-channel > :not(.ch-keep) { display: none !important; }
+.ln-panel { display: grid; gap: 0.2rem; min-width: 0; }
+.ln-panel [hidden] { display: none !important; }
+.ln-field { display: grid; gap: 0.2rem; min-width: 0; }
+.ln-intro { margin: 0.1rem 0 0.35rem; color: var(--muted); font-size: 0.82rem; }
+.ln-preview { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+.ln-edit-actions { display: flex; justify-content: flex-start; margin-top: 0.35rem; }
+.ln-action-toggle {
+  position: relative; isolation: isolate;
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  padding: 3px; margin: 0.35rem 0 0.25rem;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+}
+.ln-action-toggle::before {
+  content: ""; position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 3px;
+  width: calc((100% - 6px) / 3); border-radius: 999px;
+  background: var(--surface-4); box-shadow: inset 0 0 0 1px var(--border-strong);
+  transition: transform 0.3s var(--ease);
+}
+.ln-action-toggle:has(button:nth-child(2)[aria-checked="true"])::before { transform: translateX(100%); }
+.ln-action-toggle:has(button:nth-child(3)[aria-checked="true"])::before { transform: translateX(200%); }
+.ln-action-toggle button {
+  min-height: 2.1rem; padding: 0.3rem 0.8rem; border: none; border-radius: 999px;
+  background: transparent; color: var(--muted); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.02em;
+}
+.ln-action-toggle button:hover { background: transparent; color: var(--text); }
+.ln-action-toggle button[aria-checked="true"] { color: var(--text); }
+.ln-action-toggle button:disabled { cursor: default; }
+.ln-action-toggle button:disabled:not([aria-checked="true"]) { opacity: 0.45; }
+@media (prefers-reduced-motion: reduce) { .ln-action-toggle::before { transition: none; } }
+.ln-panel .ln-field + .ln-field, .ln-panel [data-ln-for] + .ln-field, .ln-panel .ln-field + [data-ln-for] { margin-top: 0.3rem; }
+.ln-panel [data-ln-for], .ln-panel [data-ln-ids] { display: grid; gap: 0.5rem; }

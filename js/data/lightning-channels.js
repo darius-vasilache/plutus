@@ -586,8 +586,9 @@ function lightningChannelCapacity(st, wallet, ch) {
   return cap > 0n ? cap : 0n;
 }
 
-// Force-closed channels whose funds are still time-locked, for the parent
-// account's Pending section: [{ wallet, channel, dest, amount (msat), availableAt }].
+// Force-closed channels whose funds are still time-locked, for the
+// Lightning section of the receiving account and of the wallet's parent:
+// [{ wallet, channel, destId, amount (msat), availableAt }].
 function lightningLockedCloses(st, accountIds, asOf) {
   var ids = dict();
   (accountIds || []).forEach(function (id) { ids[id] = true; });
@@ -597,7 +598,8 @@ function lightningLockedCloses(st, accountIds, asOf) {
     lightningChannelRecords(st.trades, e.channel.id).forEach(function (t) {
       if (t.channel.action !== 'close' && t.channel.action !== 'close-surplus') return;
       lightningTradeDeltas(t).forEach(function (v, acc) {
-        if (acc === e.wallet.id || v <= 0n || !ids[acc]) return;
+        // Shown on the receiving account and on the wallet's own parent.
+        if (acc === e.wallet.id || v <= 0n || !(ids[acc] || ids[e.wallet.lightning.parentId])) return;
         out.push({ wallet: e.wallet, channel: e.channel, destId: acc, amount: v, availableAt: e.channel.close.availableAt });
       });
     });

@@ -231,6 +231,7 @@ function syncTradeTypeUI() {
   try { cashAcc = accountById(peekState(), uiVal('t-account', '')); } catch (e) { cashAcc = null; }
   var isCash = !!(cashAcc && isCashKind(cashAcc.kind));
   var cashTicker = isCash ? String(cashAcc.ticker || '').toUpperCase() : '';
+  var lnTypeOk = !isCash && lightningChannelEligible(cashAcc);
   var legacyCashEdit = false;
   try { legacyCashEdit = !!(editingTradeId && (type === 'buy' || type === 'sell' || type === 'swap')); } catch (e) { legacyCashEdit = false; }
   if (isCash && !legacyCashEdit && sideEl) {
@@ -246,10 +247,11 @@ function syncTradeTypeUI() {
     });
     sideEl.value = (want.indexOf(cur) !== -1) ? cur : 'income';
     type = sideEl.value;
-  } else if (!isCash && sideEl && sideEl.options && sideEl.options.length !== 6) {
-    // Back to a non-cash account: restore the full type list.
-    var full = ['buy', 'sell', 'transfer', 'income', 'expense', 'swap'];
-    var fullLabels = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', swap: 'Swap (coin → coin)' };
+  } else if (!isCash && sideEl && sideEl.options && sideEl.options.length !== (lnTypeOk ? 7 : 6)) {
+    // Back to a non-cash account: restore the full type list (plus the
+    // Lightning channel record on on-chain BTC accounts).
+    var full = ['buy', 'sell', 'transfer', 'income', 'expense', 'swap'].concat(lnTypeOk ? ['channel'] : []);
+    var fullLabels = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', swap: 'Swap (coin → coin)', channel: 'Lightning channel (open / splice / close)' };
     var curF = sideEl.value;
     sideEl.innerHTML = '';
     full.forEach(function (v) {
@@ -261,6 +263,9 @@ function syncTradeTypeUI() {
     if (full.indexOf(curF) !== -1) sideEl.value = curF;
     type = sideEl.value;
   }
+  // The Lightning channel record has its own panel (js/ui/lightning-form.js).
+  syncChannelMode(type === 'channel');
+  if (type === 'channel') return;
   var isTransfer = type === 'transfer';
   var isSwap = type === 'swap';
   var isIncome = type === 'income';
@@ -559,7 +564,7 @@ function openPrefillTrade(accountId, lockIt, presetType) {
     sel.value = target.id;
   }
   var sideSel = document.getElementById('t-side');
-  if (sideSel && presetType && TRADE_TYPES.concat(['swap']).indexOf(presetType) !== -1) sideSel.value = presetType;
+  if (sideSel && presetType && TRADE_TYPES.concat(['swap', 'channel']).indexOf(presetType) !== -1) sideSel.value = presetType;
   // Locked context (e.g. opened from an account page): the account is fixed,
   // so the select is hidden. From home the select stays visible.
   var row = document.getElementById('t-account-row');
@@ -567,7 +572,7 @@ function openPrefillTrade(accountId, lockIt, presetType) {
   syncLockedSymbol();
   resetTradeForm();
   // resetTradeForm defaults the type to Buy; re-apply an explicit preset after it.
-  if (sideSel && presetType && TRADE_TYPES.concat(['swap']).indexOf(presetType) !== -1) sideSel.value = presetType;
+  if (sideSel && presetType && TRADE_TYPES.concat(['swap', 'channel']).indexOf(presetType) !== -1) sideSel.value = presetType;
   syncTradeTypeUI();
   openDialog('trade-dialog');
   return target;
@@ -578,6 +583,9 @@ function openEditTrade(tradeId) {
   var tr = null;
   (st.trades || []).forEach(function (t) { if (t && t.id === tradeId) tr = t; });
   if (!tr) return;
+  // A Lightning channel record is edited as its channel event.
+  if (tr.channel && openChannelEditForRecord(tr)) return;
+  try { syncChannelMode(false); lnFormEdit = null; var sideUnlock = document.getElementById('t-side'); if (sideUnlock) sideUnlock.disabled = false; } catch (eCh) { /* ignore */ }
   var accounts = Array.isArray(st.accounts) ? st.accounts : [];
   if (!accounts.length) return;
   buildTradeForm();

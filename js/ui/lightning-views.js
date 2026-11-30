@@ -120,7 +120,7 @@ function lnSectionShell(host, title, count) {
 // one card per wallet (tap opens it).
 function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallets, pfByAccount) {
   var main = String(st.settings.mainCurrency || '').toUpperCase();
-  var shell = lnSectionShell(host, 'Lightning', wallets.length);
+  var shell = lnSectionShell(host, 'Lightning', wallets.length || null);
   var section = shell.section;
   section.setAttribute('data-lightning-of', acc.id);
   if (typeof lightningSectionActions === 'function') lightningSectionActions(st, acc, shell.actions);

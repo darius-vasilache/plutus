@@ -193,6 +193,8 @@ function deleteTrade(id) {
   var doomed = null;
   (st.trades || []).forEach(function (t) { if (t && t.id === id) doomed = t; });
   if (!doomed) return; // unknown id: no write
+  // A Lightning channel record goes as its whole channel event.
+  if (doomed.channel && deleteChannelRecord(doomed)) return;
   // Swap legs live and die as a pair: deleting one side alone would orphan
   // the other (a costless sale booking phantom gains, or a purposeless buy
   // inflating holdings) and corrupt P&L.

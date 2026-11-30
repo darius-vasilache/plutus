@@ -242,6 +242,7 @@ function learnLedgerLabel(st, trade) {
 function onTradeSubmit(ev) {
   if (ev && ev.preventDefault) ev.preventDefault();
   if (tradeSubmitBusy) return; // a save is already running: ignore repeat presses / Enter
+  if (uiVal('t-side', 'buy') === 'channel') { submitLightningChannel(); return; }
   tradeFormError(null);
   var st0 = loadState();
   var main = st0.settings.mainCurrency;
