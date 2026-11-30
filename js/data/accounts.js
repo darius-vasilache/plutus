@@ -326,6 +326,15 @@ function cashAccountIds(st) {
   return out;
 }
 
+// How an account reads in pickers and titles: "name · TICKER". A Lightning
+// wallet adds "(Lightning)", so it stays apart from its on-chain BTC parent
+// even when both carry the same name.
+function accountPickLabel(a) {
+  if (!a) return '';
+  var label = String(a.name || '') + ' · ' + String(a.ticker || '').toUpperCase();
+  return isLightningAccount(a) ? label + ' (Lightning)' : label;
+}
+
 function accountById(st, id) {
   if (typeof id !== 'string' || id.length === 0) return null;
   var list = (st && Array.isArray(st.accounts)) ? st.accounts : [];

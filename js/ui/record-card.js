@@ -511,13 +511,13 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
     if (isSwap && swap && swap.sell && swap.buy) {
       var sId = validId(swap.sell.txid) ? String(swap.sell.txid).trim() : '';
       var rId = validId(swap.buy.txid) ? String(swap.buy.txid).trim() : '';
-      if (sId !== '' && sId === rId) txEntries.push({ label: 'Tx', id: sId, sym: t.symbol, legs: [swap.sell.id, swap.buy.id] });
+      if (sId !== '' && sId === rId) txEntries.push({ label: 'Tx', id: sId, sym: t.symbol, rec: t, legs: [swap.sell.id, swap.buy.id] });
       else {
-        if (sId !== '') txEntries.push({ label: 'Sent Tx', id: sId, sym: swap.sell.symbol, legs: [swap.sell.id] });
-        if (rId !== '') txEntries.push({ label: 'Received Tx', id: rId, sym: swap.buy.symbol, legs: [swap.buy.id] });
+        if (sId !== '') txEntries.push({ label: 'Sent Tx', id: sId, sym: swap.sell.symbol, rec: swap.sell, legs: [swap.sell.id] });
+        if (rId !== '') txEntries.push({ label: 'Received Tx', id: rId, sym: swap.buy.symbol, rec: swap.buy, legs: [swap.buy.id] });
       }
     } else if (validId(t.txid)) {
-      txEntries.push({ label: 'Tx', id: String(t.txid).trim(), sym: t.symbol, legs: [t.id] });
+      txEntries.push({ label: 'Tx', id: String(t.txid).trim(), sym: t.symbol, rec: t, legs: [t.id] });
     }
   })();
   txEntries.forEach(function (te) {
@@ -530,11 +530,12 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
     txL.textContent = te.label;
     var txV = document.createElement('span');
     txV.className = 'stat-val num';
-    // mempool.space only resolves Bitcoin hashes: other assets would get a
-    // dead link, so they show the same shortened id as plain text. BTC keeps
-    // the explorer link; every asset gets a copy button carrying the raw
+    // mempool.space only resolves on-chain Bitcoin hashes: other assets and
+    // Lightning payments would get a dead link, so they show the same
+    // shortened id as plain text (txidLinksToExplorer). On-chain BTC keeps
+    // the explorer link; every hash gets a copy button carrying the raw
     // hash (not the browser URL).
-    if (String(te.sym || '').trim().toUpperCase() === 'BTC') {
+    if (txidLinksToExplorer(te.rec, te.sym)) {
       var txA = document.createElement('a');
       txA.className = 'tx-link';
       txA.href = txExplorerUrl(txFull);

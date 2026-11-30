@@ -127,7 +127,28 @@ const TX = 'ab'.repeat(32);
   // Editing shows the amount back in sats.
   await page.evaluate((id) => openEditTrade(id), st.trades[st.trades.length - 1].id);
   assert.equal(await nativeVal('t-qty'), '1234.567');
-  await page.evaluate(() => closeDialog('trade-dialog'));
+  // The account picker tells the wallet apart from its on-chain parent,
+  // even under the same name.
+  const walletName = st.accounts.find(a => a.id === W).name;
+  const opts = await page.$$eval('#t-account option', os => os.map(o => [o.value, o.textContent]));
+  assert.equal(opts.find(o => o[0] === W)[1], walletName + ' · BTC (Lightning)');
+  assert.equal(opts.find(o => o[0] === 'btc')[1], 'Hot wallet · BTC');
+  // A payment hash on it has no explorer: copy only.
+  await setv('t-txid', 'cd'.repeat(32));
+  await save();
+  assert.equal(await formError(), '');
+  await go('/account/' + W);
+  const payId = st.trades[st.trades.length - 1].id;
+  const payTx = '[data-trade="' + payId + '"] .tx-row';
+  await page.waitForSelector(payTx);
+  assert.equal(await page.$$eval(payTx + ' a.tx-link', as => as.length), 0, 'no mempool link for a Lightning payment');
+  assert.equal(await page.$$eval(payTx + ' .tx-copy', bs => bs.length), 1, 'the copy button stays');
+  // The channel open is on-chain: it keeps its mempool link.
+  await go('/account/btc');
+  await page.waitForSelector('[data-trade="' + open.id + '"] .tx-row');
+  assert.match(await page.$eval('[data-trade="' + open.id + '"] .tx-row a.tx-link', a => a.href), /mempool\.space\/tx\/(ab){32}/);
+  await go('/account/' + W);
+  await page.waitForSelector('[data-ln-channels]');
   // Sats typed as ".5" are half a sat, never half a bitcoin; other
   // spellings are not numbers.
   await page.evaluate((w) => openPrefillTrade(w, true, 'expense'), W);

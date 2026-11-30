@@ -32,7 +32,7 @@ function stakePledgeRow(list, accounts, row) {
   (accounts || []).forEach(function (account) {
     var option = document.createElement('option');
     option.value = account.id;
-    option.textContent = account.name + ' · ' + String(account.ticker || '').toUpperCase();
+    option.textContent = accountPickLabel(account);
     if (row && row.accountId === account.id) option.selected = true;
     select.appendChild(option);
   });
@@ -682,7 +682,7 @@ function openStakeRewardClaimDialog(ownerId, rewardId) {
   targets.forEach(function (account) {
     var option = document.createElement('option');
     option.value = account.id;
-    option.textContent = account.name + ' · ' + String(account.ticker || '').toUpperCase();
+    option.textContent = accountPickLabel(account);
     select.appendChild(option);
   });
   select.value = targets[0].id;
@@ -896,7 +896,7 @@ function buildStakeRewardsSection(st, account, members, host, sheet) {
     if (scope.length > 1) {
       var ownerTitle = document.createElement('p');
       ownerTitle.className = 'debt-owner-title';
-      ownerTitle.textContent = owner.name + ' · ' + String(owner.ticker || '').toUpperCase();
+      ownerTitle.textContent = accountPickLabel(owner);
       body.appendChild(ownerTitle);
     }
     rewards.forEach(function (reward) {

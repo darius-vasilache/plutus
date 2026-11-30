@@ -88,10 +88,10 @@ function refreshRecipientAccounts(){
   var rows=list.querySelectorAll('.rec-row');
   for(var i=0;i<rows.length;i++)(function(row){
    var sel=row.querySelector('.rec-account');if(!sel)return;var cur=sel.value;sel.innerHTML='';
-   (st.accounts||[]).forEach(function(a){if(!a||(!allowSourceOverlap&&(a.id===fromId||sourceIds[a.id]))||!transferRecipientAccountCompatible(fromAcc,a))return;var o=document.createElement('option');o.value=a.id;o.textContent=a.name+' · '+String(a.ticker).toUpperCase();sel.appendChild(o);});
+   (st.accounts||[]).forEach(function(a){if(!a||(!allowSourceOverlap&&(a.id===fromId||sourceIds[a.id]))||!transferRecipientAccountCompatible(fromAcc,a))return;var o=document.createElement('option');o.value=a.id;o.textContent=accountPickLabel(a);sel.appendChild(o);});
    var has=false;for(var k=0;k<sel.options.length;k++)if(sel.options[k].value===cur){has=true;break;}
    if(cur&&has)sel.value=cur;
-   else if(cur){var keepAccount=accountById(st,cur);if(transferRecipientAccountCompatible(fromAcc,keepAccount)&&(allowSourceOverlap||(cur!==fromId&&!sourceIds[cur]))){var keep=document.createElement('option');keep.value=cur;keep.textContent=keepAccount.name+' · '+String(keepAccount.ticker).toUpperCase();sel.appendChild(keep);sel.value=cur;}else if(sel.options.length)sel.selectedIndex=0;}
+   else if(cur){var keepAccount=accountById(st,cur);if(transferRecipientAccountCompatible(fromAcc,keepAccount)&&(allowSourceOverlap||(cur!==fromId&&!sourceIds[cur]))){var keep=document.createElement('option');keep.value=cur;keep.textContent=accountPickLabel(keepAccount);sel.appendChild(keep);sel.value=cur;}else if(sel.options.length)sel.selectedIndex=0;}
    else if(sel.options.length)sel.selectedIndex=0;
    syncRecipientRowMode(row);
   })(rows[i]);
@@ -356,7 +356,7 @@ function refreshSourceAccounts() {
         if (index === 0) {
           var primaryOption = document.createElement('option');
           primaryOption.value = primaryId;
-          primaryOption.textContent = primaryAcc ? primaryAcc.name + ' · ' + symU : primaryId;
+          primaryOption.textContent = primaryAcc ? accountPickLabel(primaryAcc) : primaryId;
           sel.appendChild(primaryOption);
           sel.disabled = true;
           sel.value = primaryId;
@@ -374,7 +374,7 @@ function refreshSourceAccounts() {
           if (String(account.ticker || '').toUpperCase() !== symU) return;
           var option = document.createElement('option');
           option.value = account.id;
-          option.textContent = account.name + ' · ' + String(account.ticker).toUpperCase();
+          option.textContent = accountPickLabel(account);
           sel.appendChild(option);
         });
         var canKeep = !!cur && !used[cur] && accountById(st, cur);

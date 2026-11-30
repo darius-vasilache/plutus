@@ -5,6 +5,25 @@ function txExplorerUrl(txid) {
   return 'https://mempool.space/tx/' + encodeURIComponent(String(txid).trim());
 }
 
+// mempool.space only knows on-chain Bitcoin. A hash on a record that moves
+// BTC inside or between Lightning wallets is a payment hash with no public
+// explorer, so it gets the copy button only. Channel records (open, splice,
+// close) are the exception: their hash is the on-chain funding or closing
+// transaction. `rec` is the record (or swap leg) the hash belongs to.
+function txidLinksToExplorer(rec, sym) {
+  if (String(sym || '').trim().toUpperCase() !== 'BTC') return false;
+  if (!rec || typeof rec !== 'object') return true;
+  if (rec.channel && typeof rec.channel === 'object') return true;
+  var st = null;
+  try { st = peekState(); } catch (e) { st = null; }
+  if (!st) return true;
+  var ids = [rec.accountId];
+  if (rec.type === 'transfer') {
+    try { ids = ids.concat(transferSourceIds(rec), transferDestIds(rec)); } catch (e) { /* own account only */ }
+  }
+  return !ids.some(function (id) { return isLightningAccount(accountById(st, id)); });
+}
+
 function shortTxid(txid) {
   var s = String(txid).trim();
   if (s.length <= 20) return s;

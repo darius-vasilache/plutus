@@ -96,7 +96,7 @@ function route() {
     if (!st || !st.settings) st = defaultState();
     renderAccountDetail(st, id);
     var acc = accountById(st, id);
-    try { document.title = (acc ? acc.name + ' · ' + String(acc.ticker).toUpperCase() + ' — ' : '') + 'INOCULENS PLUTUS'; } catch (e) { /* ignore */ }
+    try { document.title = (acc ? accountPickLabel(acc) + ' — ' : '') + 'INOCULENS PLUTUS'; } catch (e) { /* ignore */ }
     var back = document.getElementById('acct-back');
     if (back && typeof back.focus === 'function') {
       try {
