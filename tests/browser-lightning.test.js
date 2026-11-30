@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+'use strict';
+// Lightning in a real browser: open a channel from an on-chain BTC account
+// (the wallet is created), refuse a second open on the same id, pay in
+// msat inside the wallet (typed in sats), splice in, force-close with an
+// unlock date (pending funds), edit the close through its record, then
+// check home folding and the delete cascade. Network blocked; all figures
+// invented.
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { loadChromium, launchChromium } = require('./browser-env');
+
+const chromium = loadChromium('browser-lightning');
+const root = path.join(__dirname, '..');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split('?')[0]);
+  if (p === '/' || p.indexOf('/account') === 0) p = '/index.html';
+  const f = path.join(root, p);
+  if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' });
+  res.end(fs.readFileSync(f));
+});
+const lock = { pair: 'EUR/EUR', rate: 1, source: '1:1', interpolated: false };
+const state = JSON.stringify({
+  settings: { mainCurrency: 'EUR', costMethod: 'fifo' },
+  accounts: [{ id: 'btc', name: 'Hot wallet', ticker: 'BTC', kind: 'crypto' }, { id: 'cold', name: 'Cold storage', ticker: 'BTC', kind: 'crypto' }],
+  trades: [{ id: 'b1', type: 'buy', accountId: 'btc', symbol: 'BTC', qty: 0.5, total: 30000, currency: 'EUR', date: '2026-01-05', fee: 0, feeCurrency: 'EUR', fxLock: lock, execLock: { price: 60000, vs: 'EUR', source: 'manual' } }],
+  priceOverrides: { BTC: 80000 }
+});
+const TX = 'ab'.repeat(32);
+
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const browser = await launchChromium(chromium, 'browser-lightning');
+  const page = await browser.newPage({ viewport: { width: 1100, height: 1400 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
+  await page.addInitScript((s) => {
+    localStorage.setItem('inoculens.consent.v1', JSON.stringify({ choice: 'declined' }));
+    if (!localStorage.getItem('inoculens.v2')) localStorage.setItem('inoculens.v2', s);
+  }, state);
+  const go = async (route) => {
+    await page.goto(base + route, { waitUntil: 'load' });
+    await page.waitForFunction(() => typeof uiBooted !== 'undefined' && uiBooted);
+  };
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('inoculens.v2')));
+  // Typed fields go through the app's own input events; date fields take
+  // their DD/MM/YYYY text directly (the record-form tests do the same).
+  const setv = (id, v) => page.evaluate(([id, v]) => {
+    const e = document.getElementById(id);
+    if (!e) throw new Error('no field #' + id);
+    e.value = v;
+    e.dispatchEvent(new Event('input', { bubbles: true }));
+    e.dispatchEvent(new Event('change', { bubbles: true }));
+  }, [id, v]);
+  const formError = () => page.$eval('#t-error', e => e.textContent).catch(() => '');
+  const save = async () => {
+    await page.click('#t-submit');
+    await page.waitForFunction(() => !document.getElementById('trade-dialog').open || (document.getElementById('t-error').textContent || '') !== '', null, { timeout: 5000 });
+  };
+  const nativeVal = (id) => page.evaluate((id) => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').get.call(document.getElementById(id)), id);
+
+  // --- Open from the on-chain account: the type exists only there ---
+  await go('/account/btc');
+  await page.evaluate(() => openPrefillTrade('btc', true));
+  assert.ok((await page.$$eval('#t-side option', os => os.map(o => o.value))).includes('channel'), 'on-chain BTC accounts offer the channel record');
+  await page.selectOption('#t-side', 'channel');
+  assert.equal(await page.$eval('#t-channel', el => el.hidden), false);
+  assert.equal(await page.$eval('#t-qty-row', el => getComputedStyle(el).display), 'none', 'the regular fields give way to the channel panel');
+  await page.fill('#ln-amount', '1000000');
+  await page.fill('#ln-chainfee', '1500');
+  await page.fill('#ln-peer', 'ACINQ');
+  await page.fill('#ln-txid', TX);
+  await page.fill('#ln-vout', '1');
+  await setv('ln-date', '01/02/2026');
+  assert.match(await page.textContent('#ln-preview'), /1,001,500 sats leave on-chain, 1,000,000 sats arrive in Lightning/);
+  await save();
+  assert.equal(await formError(), '');
+  let st = await stored();
+  const wallet = st.accounts.find(a => a.lightning);
+  assert.ok(wallet, 'the first open creates the wallet');
+  assert.equal(wallet.lightning.parentId, 'btc');
+  assert.equal(wallet.lightning.channels[0].fundingVout, 1);
+  const W = wallet.id;
+  const open = st.trades.find(t => t.channel && t.channel.action === 'open');
+  assert.deepEqual([open.type, open.accountId, open.qty, open.networkFee, open.outputs[0].toAccountId], ['transfer', 'btc', 0.010015, 0.000015, W]);
+
+  // --- The same channel id twice is refused ---
+  await page.click('button[aria-label="Open a Lightning channel from Hot wallet"]');
+  await page.fill('#ln-amount', '1000');
+  await page.fill('#ln-txid', TX);
+  await page.fill('#ln-vout', '1');
+  await save();
+  assert.match(await formError(), /already used by a channel in Lightning/);
+  assert.equal((await stored()).trades.length, st.trades.length, 'nothing saved');
+  await page.evaluate(() => closeDialog('trade-dialog'));
+
+  // --- The Lightning section on the on-chain account ---
+  await go('/account/btc');
+  await page.waitForSelector('[data-lightning-of="btc"]');
+  const split = await page.textContent('[data-ln-split]');
+  assert.match(split, /On-chain.*0\.48998500 BTC/);
+  assert.match(split, /Lightning.*1,000,000 sats/);
+  assert.match(await page.textContent('[data-ln-wallet="' + W + '"]'), /1 channel open/);
+
+  // --- A payment inside the wallet, typed in sats with msat ---
+  await go('/account/' + W);
+  await page.waitForSelector('[data-ln-channels]');
+  assert.match(await page.textContent('.detail-stats'), /Balance \(sats\)/);
+  await page.evaluate((w) => openPrefillTrade(w, true, 'expense'), W);
+  assert.match(await page.textContent('#t-qty-label'), /\(sats\)/);
+  assert.ok((await page.$$eval('#t-side option', os => os.map(o => o.value))).indexOf('channel') === -1, 'wallets do not open channels themselves');
+  await page.fill('#t-qty', '1234.5678');
+  await setv('t-date', '10/02/2026');
+  await save();
+  assert.match(await formError(), /at most 3 decimals of a sat/);
+  await page.fill('#t-qty', '1234.567');
+  await save();
+  assert.equal(await formError(), '');
+  st = await stored();
+  assert.equal(st.trades[st.trades.length - 1].qty, 0.00001234567, 'stored exactly in BTC');
+  // Editing shows the amount back in sats.
+  await page.evaluate((id) => openEditTrade(id), st.trades[st.trades.length - 1].id);
+  assert.equal(await nativeVal('t-qty'), '1234.567');
+  await page.evaluate(() => closeDialog('trade-dialog'));
+  // A payment one msat larger than the balance is refused.
+  await page.evaluate((w) => openPrefillTrade(w, true, 'expense'), W);
+  await page.fill('#t-qty', '998765.434');
+  await setv('t-date', '11/02/2026');
+  await save();
+  assert.match(await formError(), /Not enough in Lightning/);
+  await page.evaluate(() => closeDialog('trade-dialog'));
+
+  // --- Splice in from cold storage (card button) ---
+  st = await stored();
+  st.trades.push({ id: 'c1', type: 'buy', accountId: 'cold', symbol: 'BTC', qty: 0.1, total: 6000, currency: 'EUR', date: '2026-01-06', fee: 0, feeCurrency: 'EUR', fxLock: lock });
+  await page.evaluate((s) => localStorage.setItem('inoculens.v2', JSON.stringify(s)), st);
+  await go('/account/' + W);
+  await page.click('button[aria-label="Splice ACINQ"]');
+  await page.selectOption('#ln-sp-account', 'cold');
+  await page.fill('#ln-sp-amount', '250000');
+  await page.fill('#ln-sp-fee', '400');
+  await setv('ln-date', '01/03/2026');
+  await save();
+  assert.equal(await formError(), '');
+
+  // --- Force close into cold storage, funds locked until a date ---
+  await page.click('button[aria-label="Close ACINQ"]');
+  assert.equal(await page.inputValue('#ln-cl-leaves'), '1248765.433', 'the only open channel prefills the whole wallet');
+  await page.selectOption('#ln-cl-kind', 'force');
+  await setv('ln-cl-avail', '31/12/2099');
+  await page.selectOption('#ln-cl-dest', 'cold');
+  await page.fill('#ln-cl-arrives', '1247000');
+  assert.equal(await page.inputValue('#ln-cl-cost'), '1765.433');
+  await setv('ln-date', '25/11/2026');
+  await save();
+  assert.equal(await formError(), '');
+  st = await stored();
+  const close = st.trades.find(t => t.channel && t.channel.action === 'close');
+  assert.deepEqual([close.accountId, close.outputs[0].toAccountId], [W, 'cold']);
+  assert.equal(st.accounts.find(a => a.id === W).lightning.channels[0].close.availableAt, '2099-12-31');
+  await go('/account/' + W);
+  assert.match(await page.textContent('[data-ln-channel]'), /Closing/);
+  await go('/account/cold');
+  assert.match(await page.textContent('[data-ln-locked]'), /1,247,000 sats .* unlock on 31\/12\/2099/, 'the receiving account shows the locked funds');
+
+  // --- Edit the close through its record ---
+  await go('/account/' + W);
+  await page.click('[data-edit="' + close.id + '"]');
+  assert.match(await page.textContent('#trade-dialog-title'), /Edit channel close/);
+  assert.equal(await page.inputValue('#ln-cl-arrives'), '1247000');
+  await page.fill('#ln-cl-arrives', '1246000');
+  await save();
+  assert.equal(await formError(), '');
+  st = await stored();
+  assert.equal(st.trades.filter(t => t.channel && t.channel.action === 'close').length, 1, 'an edit replaces the close');
+  assert.equal(st.trades.find(t => t.channel && t.channel.action === 'close').networkFee, 0.00002765433);
+
+  // --- Back climbs to the on-chain account ---
+  await page.click('#acct-back');
+  await page.waitForFunction(() => location.pathname === '/account/btc');
+
+  // --- Home: the wallet folds into its account ---
+  await go('/');
+  const cards = await page.$$eval('#accounts .account-card', els => els.map(e => e.getAttribute('data-account')));
+  assert.deepEqual(cards.sort(), ['btc', 'cold'], 'wallets never get a home card');
+  assert.match(await page.textContent('#accounts .account-card[data-account="btc"]'), /Lightning · 1/);
+
+  // --- Deleting the account takes its wallet and channel records ---
+  await page.evaluate(() => { window.confirmAction = () => Promise.resolve(true); });
+  await page.evaluate(() => deleteAccount('btc'));
+  await page.waitForFunction(() => !JSON.parse(localStorage.getItem('inoculens.v2')).accounts.some(a => a.id === 'btc'));
+  st = await stored();
+  assert.equal(st.accounts.some(a => a.lightning), false);
+  assert.equal(st.trades.some(t => t.channel), false);
+
+  assert.deepEqual(errors, []);
+  console.log('browser-lightning: OK');
+  await browser.close();
+  server.close();
+})().catch(async (e) => {
+  console.error(e);
+  process.exit(1);
+});
