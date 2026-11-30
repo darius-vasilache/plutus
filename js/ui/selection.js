@@ -242,7 +242,7 @@ function buildAccountAction() {
     var s0 = loadState();
     var picked = Object.keys(selectedAccounts).filter(function (id) { return !!accountById(s0, id); });
     var full = expandDeleteIds(s0, picked);
-    var bulkDebtBlock = debtAccountDeleteBlock(s0, full);
+    var bulkDebtBlock = debtAccountDeleteBlock(s0, full) || lightningAccountDeleteBlock(s0, full);
     if (bulkDebtBlock) { showBanner(bulkDebtBlock); return; }
     var extra = full.length - picked.length;
     confirmAction('Delete accounts', 'Delete ' + full.length + (full.length === 1 ? ' account' : ' accounts') +
@@ -252,7 +252,7 @@ function buildAccountAction() {
       var s2 = loadState();
       var inSet = {};
       expandDeleteIds(s2, Object.keys(selectedAccounts)).forEach(function (id) { inSet[id] = true; });
-      var bulkDebtBlockNow = debtAccountDeleteBlock(s2, Object.keys(inSet));
+      var bulkDebtBlockNow = debtAccountDeleteBlock(s2, Object.keys(inSet)) || lightningAccountDeleteBlock(s2, Object.keys(inSet));
       if (bulkDebtBlockNow) { showBanner(bulkDebtBlockNow); return; }
       if (!Object.keys(inSet).length) {
         selectedAccounts = {};

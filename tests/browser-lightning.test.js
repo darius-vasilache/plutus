@@ -26,7 +26,7 @@ const server = http.createServer((req, res) => {
 const lock = { pair: 'EUR/EUR', rate: 1, source: '1:1', interpolated: false };
 const state = JSON.stringify({
   settings: { mainCurrency: 'EUR', costMethod: 'fifo' },
-  accounts: [{ id: 'btc', name: 'Hot wallet', ticker: 'BTC', kind: 'crypto' }, { id: 'cold', name: 'Cold storage', ticker: 'BTC', kind: 'crypto' }],
+  accounts: [{ id: 'btc', name: 'Hot wallet', ticker: 'BTC', kind: 'crypto' }, { id: 'cold', name: 'Cold storage', ticker: 'BTC', kind: 'crypto' }, { id: 'eth', name: 'Ether', ticker: 'ETH', kind: 'crypto' }],
   trades: [{ id: 'b1', type: 'buy', accountId: 'btc', symbol: 'BTC', qty: 0.5, total: 30000, currency: 'EUR', date: '2026-01-05', fee: 0, feeCurrency: 'EUR', fxLock: lock, execLock: { price: 60000, vs: 'EUR', source: 'manual' } }],
   priceOverrides: { BTC: 80000 }
 });
@@ -128,6 +128,14 @@ const TX = 'ab'.repeat(32);
   await page.evaluate((id) => openEditTrade(id), st.trades[st.trades.length - 1].id);
   assert.equal(await nativeVal('t-qty'), '1234.567');
   await page.evaluate(() => closeDialog('trade-dialog'));
+  // Sats typed as ".5" are half a sat, never half a bitcoin; other
+  // spellings are not numbers.
+  await page.evaluate((w) => openPrefillTrade(w, true, 'expense'), W);
+  await page.fill('#t-qty', '.5');
+  assert.equal(await page.evaluate(() => document.getElementById('t-qty').value), '0.000000005');
+  await page.fill('#t-qty', '1e3');
+  assert.equal(await page.evaluate(() => document.getElementById('t-qty').value), 'NaN');
+  await page.evaluate(() => closeDialog('trade-dialog'));
   // A payment one msat larger than the balance is refused.
   await page.evaluate((w) => openPrefillTrade(w, true, 'expense'), W);
   await page.fill('#t-qty', '998765.434');
@@ -181,6 +189,17 @@ const TX = 'ab'.repeat(32);
   assert.equal(st.trades.filter(t => t.channel && t.channel.action === 'close').length, 1, 'an edit replaces the close');
   assert.equal(st.trades.find(t => t.channel && t.channel.action === 'close').networkFee, 0.00002765433);
 
+  // --- On-chain BTC keeps its 8 decimals, swaps included ---
+  await page.evaluate(() => openPrefillTrade('btc', true, 'swap'));
+  await setv('t-toaccount', 'eth');
+  await page.fill('#t-qty', '0.000000011');
+  await page.fill('#t-toqty', '1');
+  await page.fill('#t-total', '1');
+  await setv('t-date', '02/02/2026');
+  await save();
+  assert.match(await formError(), /BTC allows at most 8 decimals/);
+  await page.evaluate(() => closeDialog('trade-dialog'));
+
   // --- Back climbs to the on-chain account ---
   await page.click('#acct-back');
   await page.waitForFunction(() => location.pathname === '/account/btc');
@@ -188,16 +207,22 @@ const TX = 'ab'.repeat(32);
   // --- Home: the wallet folds into its account ---
   await go('/');
   const cards = await page.$$eval('#accounts .account-card', els => els.map(e => e.getAttribute('data-account')));
-  assert.deepEqual(cards.sort(), ['btc', 'cold'], 'wallets never get a home card');
+  assert.deepEqual(cards.sort(), ['btc', 'cold', 'eth'], 'wallets never get a home card');
   assert.match(await page.textContent('#accounts .account-card[data-account="btc"]'), /Lightning · 1/);
 
   // --- Deleting the account takes its wallet and channel records ---
   await page.evaluate(() => { window.confirmAction = () => Promise.resolve(true); });
+  // Cold storage holds the channel's close: it cannot go alone.
+  await page.evaluate(() => deleteAccount('cold'));
+  assert.ok((await stored()).accounts.some(a => a.id === 'cold'), 'the close destination is protected');
   await page.evaluate(() => deleteAccount('btc'));
   await page.waitForFunction(() => !JSON.parse(localStorage.getItem('inoculens.v2')).accounts.some(a => a.id === 'btc'));
   st = await stored();
   assert.equal(st.accounts.some(a => a.lightning), false);
   assert.equal(st.trades.some(t => t.channel), false);
+  // With the wallet gone, cold storage is an ordinary account again.
+  await page.evaluate(() => deleteAccount('cold'));
+  await page.waitForFunction(() => !JSON.parse(localStorage.getItem('inoculens.v2')).accounts.some(a => a.id === 'cold'));
 
   assert.deepEqual(errors, []);
   console.log('browser-lightning: OK');

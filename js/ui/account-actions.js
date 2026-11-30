@@ -104,7 +104,7 @@ function deleteAccount(id) {
   var n = accountTrades(st, id).length;
   var doomedSubs = groupMembers(st, id);
   var doomedWallets = foldMembers(st, id).filter(isLightningAccount);
-  var debtBlock = debtAccountDeleteBlock(st, expandDeleteIds(st, [id]));
+  var debtBlock = debtAccountDeleteBlock(st, expandDeleteIds(st, [id])) || lightningAccountDeleteBlock(st, expandDeleteIds(st, [id]));
   if (debtBlock) { showBanner(debtBlock); return; }
   var msg = 'Delete account "' + acc.name + '" (' + acc.ticker + ')' +
     (n ? ' and its ' + n + ' trade' + (n === 1 ? '' : 's') : '') +
@@ -117,7 +117,7 @@ function deleteAccount(id) {
     if (!accountById(s2, id)) return;
     var inSet = {};
     expandDeleteIds(s2, [id]).forEach(function (x) { inSet[x] = true; });
-    var debtBlockNow = debtAccountDeleteBlock(s2, Object.keys(inSet));
+    var debtBlockNow = debtAccountDeleteBlock(s2, Object.keys(inSet)) || lightningAccountDeleteBlock(s2, Object.keys(inSet));
     if (debtBlockNow) { showBanner(debtBlockNow); return; }
     s2.trades = (s2.trades || []).filter(function (t) {
       if (!t) return true;

@@ -657,3 +657,25 @@ function lightningDraftError(st, trade, editingId) {
   lnBaselineTrades = st.trades || [];
   try { return lightningCheck(copy, ids.filter(Boolean), [trade]); } finally { lnBaselineTrades = null; }
 }
+
+// Deleting accounts would also delete records of a Lightning channel whose
+// wallet stays (the account a channel was funded from or closed into): the
+// channel would be left half-recorded. Returns the refusal text, or null.
+function lightningAccountDeleteBlock(st, ids) {
+  var deleting = dict();
+  (ids || []).forEach(function (id) { if (typeof id === 'string' && id !== '') deleting[id] = true; });
+  var trades = (st && st.trades) || [];
+  for (var i = 0; i < trades.length; i++) {
+    var t = trades[i];
+    if (!t || !t.channel || deleting[t.channel.walletId]) continue;
+    var hits = [t.accountId].concat(t.type === 'transfer' ? transferSourceIds(t).concat(transferDestIds(t)) : []);
+    for (var k = 0; k < hits.length; k++) {
+      if (!deleting[hits[k]]) continue;
+      var w = accountById(st, t.channel.walletId);
+      var acc = accountById(st, hits[k]);
+      return (acc ? acc.name : 'This account') + ' holds records of a Lightning channel in ' + (w ? w.name : 'a Lightning wallet') +
+        ' (' + fmtDateDmy(t.date) + '). Edit or delete that channel event first.';
+    }
+  }
+  return null;
+}

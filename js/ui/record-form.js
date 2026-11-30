@@ -505,6 +505,9 @@ function resetTradeForm() {
   editingTradeId = null;
   var sideReset = document.getElementById('t-side');
   if (sideReset) sideReset.disabled = false;
+  // A fresh form also starts a fresh Lightning channel panel (no edit left
+  // over from a dialog closed mid-edit, no stale amounts).
+  try { if (document.getElementById('t-channel')) lnResetPanel(); else lnFormEdit = null; } catch (eLn) { /* ignore */ }
   uiSetVal('t-side', 'buy');
   uiSetVal('t-qty', '');
   try {

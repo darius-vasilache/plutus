@@ -106,7 +106,7 @@ function fmtQty(n, symbol) {
   if (s === 'BTC') {
     // Sub-satoshi (Lightning msat) digits print only when they exist.
     var btcRaw = (typeof n === 'number') ? String(n) : n;
-    var msatSc = btcToMsat(btcRaw);
+    var msatSc = btcMsatDigits(n);
     if (msatSc !== null && msatSc % 1000n !== 0n) {
       // Floats hold 11 decimals exactly only for small amounts; larger
       // ones print the exact digits instead.

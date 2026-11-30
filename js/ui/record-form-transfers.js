@@ -492,7 +492,9 @@ function syncTransferFeePreview() {
   var sym = '', tick = '';
   try {
     var acc = accountById(peekState(), uiVal('t-account', ''));
-    if (acc) { tick = String(acc.ticker).trim().toUpperCase(); sym = ' ' + tick; symDec = qtyDecimals(tick); }
+    // Entry precision: on-chain BTC splits fees in whole sats, a Lightning
+    // wallet in msat.
+    if (acc) { tick = String(acc.ticker).trim().toUpperCase(); sym = ' ' + tick; symDec = qtyEntryDecimals(tick, acc); }
   } catch (e) { sym = ''; tick = ''; }
   if (!feeInput) return;
   try { feeInput.setAttribute('readonly', ''); } catch (e) { /* ignore */ }
@@ -586,7 +588,7 @@ function syncTransferFeePreview() {
 
   // --- Legacy single-source mode (no explicit sources, or single auto source) ---
   if (qtyEl) qtyEl.readOnly = false;
-  var sentSc = exactScaledOf(uiVal('t-qty', ''), 8);
+  var sentSc = exactScaledOf(uiVal('t-qty', ''), symDec);
   if (sentSc === null) sentSc = 0n;
   var sentOk = sentSc > 0n;
   if (!sentOk) {

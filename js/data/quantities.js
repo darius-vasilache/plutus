@@ -203,6 +203,23 @@ function transferFeeFrom(sentRaw, recvRaw, symbol) {
   };
 }
 
+// 1000n (one satoshi on the msat grid) when a BTC transfer is written
+// entirely in whole sats — its amount, network fee, every source amount and
+// fee, every recipient amount and fee, the amount received back — else 1n.
+function exactSatUnit(sym, d, t, legs) {
+  if (sym !== 'BTC' || d !== LIGHTNING_DECIMALS) return 1n;
+  function whole(raw) {
+    if (raw === undefined || raw === null || String(raw).trim() === '') return true;
+    var v = exactScaledOf(raw, d);
+    return v === null || v % 1000n === 0n;
+  }
+  if (!whole(t.qty) || !whole(t.networkFee) || !whole(t.selfQty)) return 1n;
+  for (var i = 0; i < legs.length; i++) if (legs[i].qty % 1000n !== 0n || legs[i].fee % 1000n !== 0n) return 1n;
+  var outs = Array.isArray(t.outputs) ? t.outputs : [];
+  for (var o = 0; o < outs.length; o++) if (outs[o] && (!whole(outs[o].qty) || !whole(outs[o].fee))) return 1n;
+  return 1000n;
+}
+
 // Exact holdings walk (BigInt mirror of the ledger engines' quantity flow):
 // only balances are tracked here — money math (cost, proceeds, realized)
 // stays in the float engines untouched. Clamping mirrors the engines, so the
@@ -263,12 +280,17 @@ function exactQtyHeldMap(allTrades) {
       }
     }
     if (!exactLegs.length) exactLegs = [{ accountId: String(t.accountId || ''), qty: sc, fee: nfSc }];
+    // BTC runs on the msat grid, but a transfer written entirely in whole
+    // sats (every on-chain move) keeps splitting and flooring in whole
+    // sats, exactly as before the grid widened: on-chain never gains msat.
+    var unit = exactSatUnit(sym, d, t, exactLegs);
+    function fl(v) { return unit > 1n && v > 0n ? v - (v % unit) : v; }
     var movedNetSc = 0n;
     exactLegs.forEach(function (leg) {
       var lk = timelineHeldKey(leg.accountId, sym);
       var avail = held(lk);
       var moved = leg.qty < avail ? leg.qty : avail;
-      var feeMoved = leg.qty > 0n ? (leg.fee * moved) / leg.qty : 0n;
+      var feeMoved = leg.qty > 0n ? fl((leg.fee * moved) / leg.qty) : 0n;
       add(lk, sym, -moved);
       leg.__key = lk;
       leg.__net = moved - feeMoved;
@@ -294,7 +316,7 @@ function exactQtyHeldMap(allTrades) {
         var dDec = getDec(dSym);
         var arrSc = exactScaledOf(t.toQty, dDec);
         if (arrSc !== null && arrSc > 0n) {
-          var leanArrLegacy = totalNetSc > 0n ? (arrSc * movedNetSc) / totalNetSc : 0n;
+          var leanArrLegacy = totalNetSc > 0n ? (arrSc * movedNetSc) / totalNetSc : 0n; // another asset's grid
           if (leanArrLegacy > 0n) add(timelineHeldKey(String(t.toAccountId).trim(), dSym), dSym, leanArrLegacy);
         }
       }
@@ -311,20 +333,22 @@ function exactQtyHeldMap(allTrades) {
       // row. Legs that also receive a recipient row fund their own return
       // first; the rest is split by largest remainder so the shares add up
       // to the remainder exactly (no floored dust).
-      var selfEff = (selfSc * movedNetSc) / totalNetSc;
+      var selfEff = fl((selfSc * movedNetSc) / totalNetSc);
       var coverRows = [];
       outs.forEach(function (o) {
         if (!o) return;
         var cvDest = transferFundingDest(o, sym);
         var cvSc = exactScaledOf(o.qty, d);
-        if (cvDest && cvSc !== null && cvSc > 0n) coverRows.push({ destId: cvDest, qty: (cvSc * movedNetSc) / totalNetSc });
+        if (cvDest && cvSc !== null && cvSc > 0n) coverRows.push({ destId: cvDest, qty: fl((cvSc * movedNetSc) / totalNetSc) });
       });
+      // Split in whole units of the grid in use (sats for an all-sats
+      // transfer), so the shares stay on it.
       var selfShares = transferSelfSplitExact(
-        exactLegs.map(function (leg) { return leg.__net; }),
+        exactLegs.map(function (leg) { return leg.__net / unit; }),
         exactLegs.map(function (leg) { return leg.accountId; }),
-        selfEff,
-        coverRows
-      );
+        selfEff / unit,
+        coverRows.map(function (r) { return { destId: r.destId, qty: r.qty / unit }; })
+      ).map(function (v) { return v * unit; });
       exactLegs.forEach(function (leg, li) {
         if (selfShares[li] > 0n) add(leg.__key, sym, selfShares[li]);
       });
@@ -339,7 +363,7 @@ function exactQtyHeldMap(allTrades) {
         var dSymO = (o.toSymbol !== undefined && o.toSymbol !== null && String(o.toSymbol).trim() !== '')
           ? String(o.toSymbol).trim().toUpperCase() : sym;
         if (dSymO === sym) {
-          var keep = totalNetSc > 0n ? (osSc * movedNetSc) / totalNetSc : 0n;
+          var keep = totalNetSc > 0n ? fl((osSc * movedNetSc) / totalNetSc) : 0n;
           if (keep > 0n) add(timelineHeldKey(destId, sym), sym, keep);
           continue;
         }
@@ -416,6 +440,24 @@ function btcFixedText(raw) {
   if (sc === null) return null;
   if (sc % 1000n === 0n) return exactToStringFixed(sc / 1000n, 8);
   return exactToStringFixed(sc, LIGHTNING_DECIMALS);
+}
+
+// The msat count a BTC amount really carries, for display. Stored amounts
+// (strings, or numbers with at most 11 decimals) are taken as they are. A
+// float that came out of arithmetic (0.1 / 3, a proportional lot share)
+// counts as msat only when it sits within float noise of the msat grid;
+// anything else is not a Lightning amount and keeps the satoshi display.
+function btcMsatDigits(n) {
+  if (typeof n !== 'number') return btcToMsat(n);
+  if (!isFinite(n)) return null;
+  var txt = String(n);
+  var m = /\.(\d+)$/.exec(txt);
+  if (txt.indexOf('e') === -1 && (!m || m[1].length <= LIGHTNING_DECIMALS)) return btcToMsat(txt);
+  var sc = btcToMsat(txt);
+  if (sc === null) return null;
+  var back = Number(exactToStringFixed(sc, LIGHTNING_DECIMALS));
+  var tol = Math.max(1e-14, Math.abs(n) * 1e-15); // a few float ulps, far below half a msat
+  return Math.abs(back - n) <= tol ? sc : (sc - (sc % 1000n));
 }
 
 // --- Satoshi units (Lightning is denominated in sats) ---

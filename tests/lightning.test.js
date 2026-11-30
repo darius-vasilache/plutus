@@ -422,4 +422,37 @@ assert.equal(d.get('b'), 1000000n);
   assert.equal(C.lightningDraftError(s11, mk({ type: 'expense', accountId: W11, qty: C.satsToBtc('1') })), null);
 }
 
+// --- Review regressions ---
+{
+  // On-chain multi-source transfers keep whole sats when the remainder
+  // received back is split (the msat grid must not leave sub-sat dust).
+  const T = [
+    { id: 'a', type: 'buy', symbol: 'BTC', qty: 1, total: 1, currency: 'EUR', date: '2026-01-01', accountId: 's1' },
+    { id: 'b', type: 'buy', symbol: 'BTC', qty: 1, total: 1, currency: 'EUR', date: '2026-01-01', accountId: 's2' },
+    { id: 'x', type: 'transfer', symbol: 'BTC', date: '2026-01-02', accountId: 's1', qty: '0.00000006', networkFee: '0.00000001',
+      sources: [{ accountId: 's1', qty: '0.00000003' }, { accountId: 's2', qty: '0.00000003', fee: '0.00000001' }],
+      outputs: [{ toAccountId: 'd', qty: '0.00000004' }], selfQty: '0.00000001' }
+  ];
+  const held = id => C.exactQtyHeldString(T, id, 'BTC');
+  for (const id of ['s1', 's2', 'd']) assert.match(held(id), /^\d+\.\d{8}$/, id + ' stays on whole sats: ' + held(id));
+  assert.equal(C.exactScaledOf(held('s1'), 8) + C.exactScaledOf(held('s2'), 8) + C.exactScaledOf(held('d'), 8), 200000000n - 1n, 'only the fee left');
+  // A msat transfer keeps its msat.
+  assert.equal(C.exactSatUnit('BTC', 11, { qty: '0.00000001001', networkFee: 0 }, [{ qty: 1001n, fee: 0n }]), 1n);
+  assert.equal(C.exactSatUnit('BTC', 11, { qty: '0.00000001', networkFee: 0 }, [{ qty: 1000n, fee: 0n }]), 1000n);
+
+  // Display: float noise never shows as msat on on-chain amounts.
+  assert.equal(C.fmtQty(0.1 / 3, 'BTC').replace(/[^0-9.]/g, ''), '0.03333333');
+  assert.equal(C.fmtQty(0.012487654330000001, 'BTC').replace(/[^0-9.]/g, ''), '0.01248765433', 'a msat amount with float noise keeps its msat');
+  assert.equal(C.fmtQty(5e-9, 'BTC').replace(/[^0-9.]/g, ''), '0.00000000500');
+
+  // Deleting an account that holds another wallet's channel records.
+  const s12 = freshState();
+  s12.trades.push({ id: 'cb', type: 'buy', symbol: 'BTC', qty: 0.1, total: 1, currency: 'EUR', date: '2026-01-02', accountId: 'cold' });
+  const o12 = C.lightningOpenChannel(s12, { parentId: 'btc', sourceId: 'cold', funder: 'self', date: '2026-02-01', amountSats: '10000', fundingTxid: TX });
+  assert.equal(o12.error, undefined, o12.error);
+  assert.match(String(C.lightningAccountDeleteBlock(s12, ['cold'])), /cold holds records of a Lightning channel in Lightning/);
+  assert.equal(C.lightningAccountDeleteBlock(s12, C.expandDeleteIds(s12, ['btc']).concat(['cold'])), null, 'deleting the wallet too is fine');
+  assert.equal(C.lightningAccountDeleteBlock(s12, ['eth']), null);
+}
+
 console.log('lightning tests passed');

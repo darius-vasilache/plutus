@@ -8,6 +8,8 @@
 // "Add Lightning wallet" menu entry.
 
 var lnFormAction = 'open';
+// Account the panel's account pickers were last defaulted for.
+var lnDefaultsFor = null;
 // Edit context: { action: 'open'|'splice'|'close', channelId, spliceId? } or null.
 var lnFormEdit = null;
 
@@ -192,7 +194,6 @@ function syncChannelPanel(prefill) {
   if (wSel) wSel.disabled = !!(lnFormEdit && isOpen);
   lnShow('ln-wallet-name-row', isOpen && uiVal('ln-wallet', '__new') === '__new' && !editing);
   lnFillSelect('ln-source', onchain, true);
-  if (isOpen && acc && !lnVal('ln-source')) uiSetVal('ln-source', acc.id);
   lnShow('ln-source-row', isOpen && self);
   lnShow('ln-amount-row', isOpen && self);
   lnShow('ln-chainfee-row', isOpen && self);
@@ -200,11 +201,17 @@ function syncChannelPanel(prefill) {
   // Splice
   var dir = uiVal('ln-dir', 'in');
   lnFillSelect('ln-sp-account', (dir === 'out' ? [['', 'Paid to someone outside']] : []).concat(onchain), true);
-  if (prefill && isSplice && acc && dir === 'in' && !lnFormEdit) uiSetVal('ln-sp-account', acc.id);
   lnShow('ln-sp-payee-row', isSplice && dir === 'out' && lnVal('ln-sp-account') === '');
   // Close
   lnFillSelect('ln-cl-dest', onchain, true);
-  if (isClose && acc && !lnVal('ln-cl-dest')) uiSetVal('ln-cl-dest', acc.id);
+  // The account pickers start on the record's own account (and follow it
+  // when the account changes); an edit keeps what it loaded.
+  if (acc && !editing && lnDefaultsFor !== acc.id) {
+    lnDefaultsFor = acc.id;
+    uiSetVal('ln-source', acc.id);
+    uiSetVal('ln-sp-account', acc.id);
+    uiSetVal('ln-cl-dest', acc.id);
+  }
   lnShow('ln-cl-avail-row', isClose && uiVal('ln-cl-kind', 'coop') === 'force');
   if (prefill && isClose && !lnFormEdit) lnPrefillClose(st);
   // Ids
@@ -301,6 +308,7 @@ function lnResetPanel() {
   uiSetVal('ln-date', todayDmy());
   lnFormEdit = null;
   lnFormAction = 'open';
+  lnDefaultsFor = null;
   var side = document.getElementById('t-side');
   if (side) side.disabled = false;
 }
@@ -597,9 +605,11 @@ var lnNativeValue = null;
 function lnSatsTextToBtcText(raw) {
   var s = String(raw === undefined || raw === null ? '' : raw).trim();
   if (s === '') return s;
-  if (!/^\d+(\.\d+)?$/.test(s) || s.length > 60) return s;
+  // Plain decimals only ("1234.567", ".5", "21."). Anything else (signs,
+  // exponents, separators) reads as not-a-number, never as BTC.
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(s) || s.length > 60) return 'NaN';
   var sc = exactScaledOf(s, 22);
-  if (sc === null) return s;
+  if (sc === null) return 'NaN';
   return exactToStringTrim(sc, 30);
 }
 function lnBtcTextToSatsText(raw) {
@@ -671,11 +681,12 @@ function lnSyncSatsMode() {
     inputs.forEach(function (el, i) { el.value = asBtc[i]; }); // write back in the new unit
   }
   lnSatsInputs().forEach(lnSatsPlaceholder);
+  // Asset type lists only (a cash account's short list keeps its own texts).
   var side = document.getElementById('t-side');
-  if (side && side.options) {
+  if (side && side.options && side.options.length >= 6) {
     Array.prototype.forEach.call(side.options, function (o) {
       var t = LN_TYPE_TEXT[o.value];
-      if (t && !(o.value === 'transfer' && side.options.length === 3)) o.textContent = t[lnSatsOn ? 1 : 0];
+      if (t) o.textContent = t[lnSatsOn ? 1 : 0];
     });
   }
   Object.keys(LN_LABEL_SATS).forEach(function (id) {
