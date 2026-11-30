@@ -2,19 +2,46 @@
 // Exact quantity math (BigInt fixed point) for user-entered amounts: precision
 // limits per asset, exact held balances and display trimming.
 
-// Quantity precision + exact decimal core. Satoshis (8) for BTC, piconero
-// (12) for XMR, and 18 decimals (the EVM base-unit standard) for every other
-// known crypto ticker; unknown custom tickers, cash and stocks keep the old
-// 8-decimal default. Scaled BigInt keeps amounts on the chosen grid exactly:
-// raw binary subtraction left dust like 0.000017260000000000062, and 18-dec
-// tokens (AAVE and every other EVM asset) push past what float64 can hold
-// at all — its ~15.95 significant digits would corrupt wei digits on sight.
+// Quantity precision + exact decimal core. Two numbers per asset:
+// - the GRID (qtyDecimals): the exact fixed-point scale every balance walk,
+//   sum and split runs on. Satoshis would do for on-chain BTC, but Lightning
+//   balances move in millisatoshis, so BTC's grid is 11 decimals: every
+//   8-decimal amount sits on it exactly, and msat never round away.
+// - the ENTRY limit (qtyEntryDecimals): what a form accepts. On-chain BTC
+//   stays at satoshis (8); a Lightning wallet accepts msat (11).
+// Piconero (12) for XMR, and 18 decimals (the EVM base-unit standard) for
+// every other known crypto ticker; unknown custom tickers, cash and stocks
+// keep the old 8-decimal default. Scaled BigInt keeps amounts on the grid
+// exactly: raw binary subtraction left dust like 0.000017260000000000062,
+// and 18-dec tokens (AAVE and every other EVM asset) push past what float64
+// can hold at all — its ~15.95 significant digits would corrupt wei digits.
+var LIGHTNING_DECIMALS = 11; // 1 msat = 0.00000000001 BTC
+var QTY_GRID_DECIMALS = { BTC: LIGHTNING_DECIMALS };
 function qtyDecimals(symbol) {
   var s = String(symbol || '').trim().toUpperCase();
   if (s !== '' && Object.prototype.hasOwnProperty.call(QTY_NON_CRYPTO, s)) return 8; // stock/commodity accounts only
+  if (s !== '' && Object.prototype.hasOwnProperty.call(QTY_GRID_DECIMALS, s)) return QTY_GRID_DECIMALS[s];
   if (s !== '' && Object.prototype.hasOwnProperty.call(QTY_NATIVE_DECIMALS, s)) return QTY_NATIVE_DECIMALS[s];
   if (s !== '' && typeof SYMBOL_MAP === 'object' && SYMBOL_MAP && SYMBOL_MAP[s]) return 18;
   return 8;
+}
+
+// True for a Lightning wallet account (a BTC account linked to its on-chain
+// parent). Takes the account object; pure.
+function isLightningAccount(account) {
+  return !!(account && typeof account === 'object' && account.lightning && typeof account.lightning === 'object' &&
+    String(account.ticker || '').trim().toUpperCase() === 'BTC');
+}
+
+// Entry precision: what a form may accept for `symbol`, optionally in a
+// given account. Lightning wallets take msat; everything else its native
+// unit (on-chain BTC: satoshis).
+function qtyEntryDecimals(symbol, account) {
+  var s = String(symbol || '').trim().toUpperCase();
+  if (s === 'BTC' && isLightningAccount(account)) return LIGHTNING_DECIMALS;
+  if (s !== '' && Object.prototype.hasOwnProperty.call(QTY_NON_CRYPTO, s)) return 8;
+  if (s !== '' && Object.prototype.hasOwnProperty.call(QTY_NATIVE_DECIMALS, s)) return QTY_NATIVE_DECIMALS[s];
+  return qtyDecimals(s);
 }
 
 var EX_ACT_POW10 = [1n, 10n, 100n]; // grows on demand, one entry per exponent
@@ -87,16 +114,29 @@ function exactScaledOf(raw, dec) {
 }
 
 // True when `raw` carries non-zero digits beyond what the asset can hold
-// (0.123456789 BTC). Forms reject these instead of silently rounding.
-function qtyOverPrecise(raw, symbol) {
+// (0.123456789 BTC on-chain). Forms reject these instead of silently
+// rounding. `account` (optional) widens Lightning wallets to msat.
+function qtyOverPrecise(raw, symbol, account) {
   if (raw === null || raw === undefined || String(raw).trim() === '') return false;
-  var dec = qtyDecimals(symbol);
+  var dec = qtyEntryDecimals(symbol, account);
   var hi = exactScaledOf(raw, 30);
   if (hi === null) return false; // malformed input is rejected elsewhere
   return hi % exactPow10(30 - dec) !== 0n;
 }
-function qtyPrecisionError(symbol) {
-  return String(symbol) + ' allows at most ' + qtyDecimals(symbol) + ' decimals — shorten the amount.';
+// Storage-level check: digits beyond the asset's exact GRID (not the entry
+// limit — a stored Lightning amount legitimately carries msat).
+function qtyOffGrid(raw, symbol) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return false;
+  var dec = qtyDecimals(symbol);
+  var hi = exactScaledOf(raw, 30);
+  if (hi === null) return false;
+  return hi % exactPow10(30 - dec) !== 0n;
+}
+function qtyPrecisionError(symbol, account) {
+  if (String(symbol || '').trim().toUpperCase() === 'BTC' && isLightningAccount(account)) {
+    return 'Lightning amounts allow at most 3 decimals of a sat (millisats) — shorten the amount.';
+  }
+  return String(symbol) + ' allows at most ' + qtyEntryDecimals(symbol, account) + ' decimals — shorten the amount.';
 }
 
 // Exact fixed-decimal print: always exactly `dec` places after the point
@@ -316,7 +356,8 @@ function exactQtyHeldMap(allTrades) {
 }
 
 // Exact holding string for one (account, symbol) pair, or summed across all
-// accounts when accountId is null. Fixed decimals like fmtQty's exact path.
+// accounts when accountId is null. Fixed decimals like fmtQty's exact path
+// (BTC: satoshis, or msat when a Lightning amount carries them).
 // Null when nothing is tracked (the caller falls back to its own render).
 function exactQtyHeldString(allTrades, accountId, symbol) {
   try {
@@ -332,6 +373,8 @@ function exactQtyHeldString(allTrades, accountId, symbol) {
       if (parts[1] !== sym) return;
       total += sc;
     });
+    // BTC keeps its satoshi shape (8 decimals) unless msat are present.
+    if (sym === 'BTC' && d === LIGHTNING_DECIMALS) return btcFixedText(exactToStringFixed(total, d));
     return exactToStringFixed(total, d);
   } catch (e) { return null; }
 }
@@ -353,10 +396,76 @@ function qtyUiText(raw, symbol) {
 // satoshi/piconero grids (the padding is the identity there); EVM tokens
 // drop the 18-dec zero padding so long walls never bully the card cells —
 // trailing zeros carry no information and the popup still shows every
-// exact digit the value actually has.
+// exact digit the value actually has. BTC prints satoshis (8 decimals) and
+// grows to msat (11) only when a Lightning amount actually carries them.
 function qtyDisplayTrim(txt, symbol) {
   if (txt === null || txt === undefined) return txt;
   var s = String(symbol || '').trim().toUpperCase();
-  if (s === 'BTC' || s === 'XMR') return txt;
+  if (s === 'BTC') {
+    var b = btcFixedText(txt);
+    return b === null ? txt : b;
+  }
+  if (s === 'XMR') return txt;
   return qtyUiText(txt, s);
+}
+
+// BTC on its display grid: exactly 8 decimals, or 11 when the amount has
+// sub-satoshi (msat) digits. Null for anything that is not a number.
+function btcFixedText(raw) {
+  var sc = exactScaledOf(raw, LIGHTNING_DECIMALS);
+  if (sc === null) return null;
+  if (sc % 1000n === 0n) return exactToStringFixed(sc / 1000n, 8);
+  return exactToStringFixed(sc, LIGHTNING_DECIMALS);
+}
+
+// --- Satoshi units (Lightning is denominated in sats) ---
+// A BTC amount (number or exact string) as an exact msat count, or null.
+function btcToMsat(raw) {
+  return exactScaledOf(raw, LIGHTNING_DECIMALS);
+}
+// A sats amount typed by the owner ("1234.567") as BTC, exactly: a number
+// when it round-trips, the exact digit string otherwise. Null for garbage.
+// Digits past the msat are quantized half-up; check satsOverPrecise first.
+function satsToBtc(raw) {
+  var msat = exactScaledOf(raw, 3);
+  if (msat === null) return null;
+  return exactNumOrStr(msat, LIGHTNING_DECIMALS);
+}
+// True when a sats entry carries digits past the millisatoshi.
+function satsOverPrecise(raw) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return false;
+  var hi = exactScaledOf(raw, 30);
+  if (hi === null) return false;
+  return hi % exactPow10(27) !== 0n;
+}
+// BTC as plain sats text for inputs ("1234.567", trailing zeros trimmed).
+function btcToSatsText(raw) {
+  var msat = btcToMsat(raw);
+  if (msat === null) return '';
+  return exactToStringTrim(msat, 3);
+}
+var satsIntFmt = null;
+// BTC as display sats: "12,345 sats", "12,345.678 sats" (msat digits only
+// when present, trimmed). `bare` drops the unit. '—' for garbage.
+function fmtSats(raw, bare) {
+  var msat = btcToMsat(raw);
+  if (msat === null) return '—';
+  var neg = msat < 0n;
+  var a = neg ? -msat : msat;
+  var whole = a / 1000n;
+  var frac = (a % 1000n).toString();
+  while (frac.length < 3) frac = '0' + frac;
+  frac = frac.replace(/0+$/, '');
+  var intTxt;
+  try {
+    if (!satsIntFmt) satsIntFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+    intTxt = satsIntFmt.format(whole);
+  } catch (e) { intTxt = whole.toString(); }
+  var dec = '.';
+  try {
+    var parts = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1 }).formatToParts(1.5);
+    for (var i = 0; i < parts.length; i++) if (parts[i].type === 'decimal') dec = parts[i].value;
+  } catch (e2) { dec = '.'; }
+  var out = (neg && a !== 0n ? '-' : '') + intTxt + (frac ? dec + frac : '');
+  return bare ? out : out + ' sats';
 }

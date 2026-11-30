@@ -37,18 +37,18 @@ function transferSourcesOf(t) {
     var s=t.sources[i];if(!s||typeof s!=='object'||Array.isArray(s))return false;
     if(typeof s.accountId!=='string'||s.accountId.trim()==='')return false;
     var id=s.accountId.trim();if(seen[id])return false;seen[id]=true;
-    if(typeof s.qty!=='number'&&typeof s.qty!=='string')return false;if(qtyOverPrecise(s.qty,t.symbol))return false;
+    if(typeof s.qty!=='number'&&typeof s.qty!=='string')return false;if(qtyOffGrid(s.qty,t.symbol))return false;
     var q=Number(s.qty),qSc=exactScaledOf(s.qty,dec);if(!isFinite(q)||q<=0||qSc===null||qSc<=0n)return false;
     var rawF=(s.fee===undefined||s.fee===null||String(s.fee).trim()==='')?0:s.fee;
-    if(typeof rawF!=='number'&&typeof rawF!=='string')return false;if(qtyOverPrecise(rawF,t.symbol))return false;
+    if(typeof rawF!=='number'&&typeof rawF!=='string')return false;if(qtyOffGrid(rawF,t.symbol))return false;
     var f=Number(rawF),fSc=exactScaledOf(rawF,dec);if(!isFinite(f)||f<0||f>=q||fSc===null||fSc<0n||fSc>=qSc)return false;
     sumQ+=qSc;sumF+=fSc;out.push({accountId:id,qty:q,fee:f,qtyRaw:s.qty,feeRaw:rawF});
   }
   if(out[0].accountId!==String(t.accountId||''))return false;
-  if(typeof t.qty!=='number'&&typeof t.qty!=='string')return false;if(qtyOverPrecise(t.qty,t.symbol))return false;
+  if(typeof t.qty!=='number'&&typeof t.qty!=='string')return false;if(qtyOffGrid(t.qty,t.symbol))return false;
   var tq=Number(t.qty),tqSc=exactScaledOf(t.qty,dec);
   var nfRaw=(t.networkFee===undefined||t.networkFee===null||String(t.networkFee).trim()==='')?0:t.networkFee;
-  if(typeof nfRaw!=='number'&&typeof nfRaw!=='string')return false;if(qtyOverPrecise(nfRaw,t.symbol))return false;
+  if(typeof nfRaw!=='number'&&typeof nfRaw!=='string')return false;if(qtyOffGrid(nfRaw,t.symbol))return false;
   var nf=Number(nfRaw),nfSc=exactScaledOf(nfRaw,dec);
   if(!isFinite(tq)||tq<=0||tqSc===null||tqSc<=0n)return false;
   if(!isFinite(nf)||nf<0||nf>=tq||nfSc===null||nfSc<0n||nfSc>=tqSc)return false;
