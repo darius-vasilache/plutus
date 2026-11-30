@@ -382,4 +382,27 @@ const d = C.lightningTradeDeltas({ type: 'transfer', symbol: 'BTC', date: '2026-
 assert.equal(d.get('a'), -1000001n);
 assert.equal(d.get('b'), 1000000n);
 
+// --- Views: folding and merged positions ---
+{
+  const s10 = freshState();
+  s10.accounts.push(acc('member', 'BTC', { groupId: 'btc' }));
+  const w10 = C.lightningCreateWallet(s10, 'btc', 'LN', true);
+  const wm = C.lightningCreateWallet(s10, 'member', 'LN member', true);
+  assert.deepEqual(J(C.foldMembers(s10, 'btc').map(a => a.id)).sort(), ['member', w10.id, wm.id].sort(), 'members and every wallet fold into the main');
+  assert.equal(C.isFoldedAway(s10, w10.id), true);
+  assert.equal(C.isFoldedAway(s10, 'member'), true);
+  assert.equal(C.isFoldedAway(s10, 'btc'), false);
+  assert.deepEqual(J(C.expandDeleteIds(s10, ['member'])).sort(), ['member', wm.id].sort(), 'deleting an account takes its wallets');
+  const merged = C.mergePositionRows([
+    { symbol: 'BTC', qtyHeld: 0.5, avgEntry: 60000, livePrice: 80000, marketValue: 40000, unrealized: 10000, realized: -1, totalPL: 9999, income: 0, fees: 2, lots: [] },
+    { symbol: 'BTC', qtyHeld: 0.01, avgEntry: 70000, livePrice: 80000, marketValue: 800, unrealized: 100, realized: 0, totalPL: 100, income: 5, fees: 0, lots: [] }
+  ]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].qtyHeld, 0.51);
+  assert.equal(Math.round(merged[0].avgEntry * 100) / 100, Math.round(((0.5 * 60000 + 0.01 * 70000) / 0.51) * 100) / 100);
+  assert.equal(merged[0].marketValue, 40800);
+  assert.equal(merged[0].totalPL, 10099);
+  assert.equal(C.mergePositionRows([{ symbol: 'BTC', qtyHeld: 1, avgEntry: 1, marketValue: null, unrealized: null, realized: 2, lots: [] }])[0].totalPL, 2, 'an unknown price stays unknown');
+}
+
 console.log('lightning tests passed');

@@ -111,7 +111,9 @@ function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
     });
   });
   var pendingCount = rewardInfo.positionCount - lendingTotal;
-  var chipCount = (debtInfo.hasDebt ? 1 : 0) + (pendingCount > 0 ? 1 : 0) + (lendingOpen > 0 ? 1 : 0);
+  // Lightning wallets folded into this card (its own and its members').
+  var lnCount = scope.filter(function (sid) { return isLightningAccount(accountById(st, sid)); }).length;
+  var chipCount = (debtInfo.hasDebt ? 1 : 0) + (pendingCount > 0 ? 1 : 0) + (lendingOpen > 0 ? 1 : 0) + (lnCount > 0 ? 1 : 0);
   var chipHost = mid;
   if (chipCount > 1) {
     chipHost = document.createElement('span');
@@ -129,6 +131,12 @@ function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
     rewardIndicator.className = 'acct-debt-indicator acct-reward-indicator';
     rewardIndicator.textContent = 'Pending · ' + pendingCount;
     chipHost.appendChild(rewardIndicator);
+  }
+  if (lnCount > 0) {
+    var lnIndicator = document.createElement('span');
+    lnIndicator.className = 'acct-debt-indicator acct-ln-indicator';
+    lnIndicator.textContent = 'Lightning · ' + lnCount;
+    chipHost.appendChild(lnIndicator);
   }
   if (lendingOpen > 0) {
     var lentIndicator = document.createElement('span');
@@ -246,13 +254,14 @@ function renderAccounts(st) {
   var main = st.settings.mainCurrency;
   var accounts = Array.isArray(st.accounts) ? st.accounts : [];
   // View filter: only the selected assets render (cards + totals).
-  // Grouped sub-accounts never render on home: their figures and rows fold
-  // into the main, so every trade counts exactly once in cards and totals.
+  // Grouped sub-accounts and Lightning wallets never render on home: their
+  // figures and rows fold into the main / on-chain parent, so every trade
+  // counts exactly once in cards and totals.
   var filter = selectedTickers(st);
   var visibleAccounts = (filter === null
     ? accounts
     : accounts.filter(function (a) { return filter.indexOf(String(a.ticker).toUpperCase()) !== -1; }))
-    .filter(function (a) { return !groupMainOf(st, a.id); });
+    .filter(function (a) { return !isFoldedAway(st, a.id); });
   // Display conversion: native amounts stay in stone; everything shown is
   // converted into the CURRENT main at historical ECB rates (cached).
   var dtrades = convertTrades(st.trades, main);
@@ -291,7 +300,7 @@ function renderAccounts(st) {
   // member trade is ever counted twice.
   var perAcctRows = visibleAccounts.map(function (acc) {
     var rows = (scopeRows[acc.id] || []).slice();
-    groupMembers(st, acc.id).forEach(function (m) {
+    foldMembers(st, acc.id).forEach(function (m) {
       (scopeRows[m.id] || []).forEach(function (r) { rows.push(r); });
     });
     return rows;
@@ -388,7 +397,7 @@ function renderAccounts(st) {
     return;
   }
   pageAccounts.forEach(function (acc) {
-    host.appendChild(accountCardEl(st, acc, rowsById[acc.id] || [], dtrades, main, true, [acc.id].concat(groupMembers(st, acc.id).map(function (m) { return m.id; }))));
+    host.appendChild(accountCardEl(st, acc, rowsById[acc.id] || [], dtrades, main, true, [acc.id].concat(foldMembers(st, acc.id).map(function (m) { return m.id; }))));
   });
   if (pageCount > 1) host.appendChild(buildAccountPager(pageCount, accountPage));
   restoreAccountFilterFocus();

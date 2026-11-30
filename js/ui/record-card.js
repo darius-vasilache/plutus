@@ -2,6 +2,17 @@
 // The record card (tradeBlock) and its lot linkage (FIFO sold / closed blocks).
 
 function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScopeIds) {
+  // Amounts read in the viewed account's unit: a Lightning wallet shows its
+  // BTC in sats (msat when present), every other view the asset itself.
+  var satsView = false;
+  try {
+    var viewAcc = (Array.isArray(viewScopeIds) && viewScopeIds.length) ? accountById(peekState(), viewScopeIds[0]) : null;
+    satsView = isLightningAccount(viewAcc);
+  } catch (eV) { satsView = false; }
+  function qa(x, sym) {
+    var su = String(sym || '').toUpperCase();
+    return (satsView && su === 'BTC') ? fmtSats(x) : fmtQty(x, su) + ' ' + su;
+  }
   var n = normalizeTrade(t);
   // The two key numbers per type stay visible on a collapsed phone card
   // (buy: Paid + Amount; sell: Received + Amount sold; transfer: Moved +
@@ -290,18 +301,18 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
   if (t.type === 'transfer') {
     var tSym = String(t.symbol || '').toUpperCase();
     var outsC = transferOutputsOf(t);
-    box.appendChild(primary(statRow('Moved', fmtQty(t.qty, tSym) + ' ' + tSym, t.qty, false)));
+    box.appendChild(primary(statRow('Moved', qa(t.qty, tSym), t.qty, false)));
     var currentScopeIds = Array.isArray(viewScopeIds) ? viewScopeIds : [];
     var currentSourceLegs = transferSourceLegs(t).filter(function (leg) { return currentScopeIds.indexOf(leg.accountId) !== -1; });
     if (transferSourceLegs(t).length > 1 && currentSourceLegs.length) {
       var ownQty = currentSourceLegs.reduce(function (sum, leg) { return sum + leg.qty; }, 0);
       var ownFee = currentSourceLegs.reduce(function (sum, leg) { return sum + leg.fee; }, 0);
-      var ownText = fmtQty(ownQty, tSym) + ' ' + tSym;
-      if (ownFee > 0) ownText += ' · fee ' + fmtQty(ownFee, tSym) + ' ' + tSym;
+      var ownText = qa(ownQty, tSym);
+      if (ownFee > 0) ownText += ' · fee ' + qa(ownFee, tSym);
       box.appendChild(statRow('From this account', ownText, ownQty, false));
     }
     if (xferFee > 0) {
-      var feeTxtT = fmtQty(t.networkFee, tSym) + ' ' + tSym;
+      var feeTxtT = qa(t.networkFee, tSym);
       if (xferRate !== null) feeTxtT += ' (≈ ' + fmtMoney(xferFee * xferRate.price, xferRate.ccy) + ')';
       // skipPopup: we wire the value for truncation popup (show full fee),
       // and the label gets an ⓘ that opens the fee explainer — two different popups.
@@ -342,7 +353,7 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
     var recTotal = 0;
     if (!outsC.length) {
       var netQ = Number(t.qty) - xferFee;
-      recLines.push(fmtQty(netQ, tSym) + ' ' + tSym);
+      recLines.push(qa(netQ, tSym));
       recTotal = (isFinite(netQ) && netQ > 0) ? netQ : 0;
     } else {
       outsC.forEach(function (o) {
@@ -352,21 +363,21 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
           var arr = transferRowArrival(o, t.symbol);
           var arrSym = (o.toSymbol === undefined || o.toSymbol === null || String(o.toSymbol).trim() === '')
             ? tSym : String(o.toSymbol).trim().toUpperCase();
-          var txt = fmtQty(arr, arrSym) + ' ' + arrSym + ' → ' + nm;
+          var txt = qa(arr, arrSym) + ' → ' + nm;
           var oFee = (o.fee !== undefined && o.fee !== null && String(o.fee).trim() !== '') ? Number(o.fee) : 0;
-          if (isFinite(oFee) && oFee > 0) txt += ' · fee ' + fmtQty(o.fee, tSym);
+          if (isFinite(oFee) && oFee > 0) txt += ' · fee ' + qa(o.fee, tSym);
           recLines.push(txt);
           if (isFinite(arr) && arr > 0) recTotal += arr;
         } else {
           var arr2 = Number(o.qty);
           var lab = String(o.label || '').trim();
-          recLines.push(fmtQty(arr2, tSym) + ' ' + tSym + ' → ' + lab + ' (external)');
+          recLines.push(qa(arr2, tSym) + ' → ' + lab + ' (external)');
           if (isFinite(arr2) && arr2 > 0) recTotal += arr2;
         }
       });
       var selfC = transferSelfQtyOf(t);
       if (selfC > 0) {
-        recLines.push(fmtQty(selfC, tSym) + ' ' + tSym + ' → same account (received back)');
+        recLines.push(qa(selfC, tSym) + ' → same account (received back)');
         recTotal += selfC;
       }
     }
@@ -398,7 +409,7 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
       box.appendChild(statRow('Fiat cost', fmtMoney(n.netMain, main), n.netMain, false));
     }
   } else if (t.type === 'income') {
-    box.appendChild(primary(statRow('Received', fmtQty(t.qty, t.symbol) + ' ' + String(t.symbol || '').toUpperCase(), t.qty, false)));
+    box.appendChild(primary(statRow('Received', qa(t.qty, String(t.symbol || '').toUpperCase()), t.qty, false)));
     if (Number(t.total) > 0) {
       box.appendChild(primary(statRow('Value', fmtMoney(t.total, String(t.currency || '').toUpperCase()), t.total, false)));
       if (showConverted) box.appendChild(statRow('Converted', fmtMoney(n.netMain, main), n.netMain, false));
@@ -407,7 +418,7 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
     }
   } else if (t.type === 'expense') {
     if (t.qty !== undefined && t.qty !== null && String(t.qty).trim() !== '') {
-      box.appendChild(primary(statRow('Lost', fmtQty(t.qty, t.symbol) + ' ' + String(t.symbol || '').toUpperCase(), t.qty, false)));
+      box.appendChild(primary(statRow('Lost', qa(t.qty, String(t.symbol || '').toUpperCase()), t.qty, false)));
     }
     if (!isCashKind(kind) && isCryptoQtyExpense(t)) {
       // Paid in the account asset: the fiat side is never typed. It is what
@@ -575,7 +586,7 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
   if (t.type === 'buy' || t.type === 'sell') {
     // Quantity row follows the side too: bought = Amount, sold = Amount sold.
     var qtyVerb = (t.type === 'sell') ? 'Amount sold' : 'Amount';
-    box.appendChild(primary(statRow(qtyVerb, fmtQty(t.qty, t.symbol) + ' ' + String(t.symbol || '').toUpperCase(), t.qty, false)));
+    box.appendChild(primary(statRow(qtyVerb, qa(t.qty, String(t.symbol || '').toUpperCase()), t.qty, false)));
   }
   // One true facts line: gather every fact row into a non-wrapping strip so
   // nothing ever spills to a second row — long values trim with … instead

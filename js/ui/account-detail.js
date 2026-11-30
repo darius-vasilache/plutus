@@ -14,12 +14,18 @@ function renderAccountDetail(st, id) {
   var allDtrades = convertTrades(st.trades, main);
   var members = groupMembers(st, acc.id);
   var mainOf = groupMainOf(st, acc.id);
+  // Lightning: an on-chain BTC account's view folds its wallets (and its
+  // group members' wallets) into its figures; a wallet's own view shows
+  // sats and its channels.
+  var isLnWallet = isLightningAccount(acc);
+  var lnFold = isLnWallet ? [] : foldMembers(st, acc.id).filter(isLightningAccount);
   var isCashAccD = isCashKind(acc.kind);
   var dateFilter = tradeDateFilterFor(id);
   var dtrades = filterTradesByDateRange(allDtrades, dateFilter);
   var atrades = accountTrades({ trades: dtrades }, acc.id);
   var scopeIds = [acc.id];
   members.forEach(function (m) { scopeIds.push(m.id); });
+  lnFold.forEach(function (w) { scopeIds.push(w.id); });
   var scopeTrades = [];
   var seenScopeTrades = {};
   scopeIds.forEach(function (sid) {
@@ -126,6 +132,16 @@ function renderAccountDetail(st, id) {
       }
     } catch (e) { /* aggregation never breaks the view */ }
   }
+  // Lightning wallets fold in as one combined position: on-chain + Lightning.
+  if (lnFold.length && !isCashAccD) {
+    try {
+      lnFold.forEach(function (w) {
+        var wr = (typeof pfDet !== 'undefined' && pfDet && pfDet.byAccount) ? pfDet.byAccount[w.id] : null;
+        if (wr) wr.forEach(function (r) { rows.push(r); });
+      });
+      rows = mergePositionRows(rows);
+    } catch (e) { /* aggregation never breaks the view */ }
+  }
   var assetLedgersShown = false;
   // FIFO lot linkage, resolved once for every visible card: every trade by
   // id (all accounts, so cross-account transfer closes still resolve) and
@@ -185,7 +201,7 @@ function renderAccountDetail(st, id) {
   menuBtn('Edit label', 'Edit label for', function () { startInlineLabelEdit(acc.id); });
   menuBtn('Edit description', 'Edit description for', function () { startInlineDescriptionEdit(acc.id); });
   // Flat groups: mains and standalone accounts gain subs; members never do.
-  if (!mainOf) menuBtn('Create sub-account', 'Create sub-account in', function () { createSubAccount(acc.id); });
+  if (!mainOf && !isLnWallet) menuBtn('Create sub-account', 'Create sub-account in', function () { createSubAccount(acc.id); });
   if (members.length) menuBtn('Ungroup', 'Ungroup', function () { ungroupMain(acc.id); });
   menuBtn('Delete', 'Delete', function () { deleteAccount(acc.id); });
   menu.appendChild(mbox);
@@ -202,6 +218,10 @@ function renderAccountDetail(st, id) {
       head.appendChild(metaBlock);
     }
     metaBlock.appendChild(detailMetaRow(label, text, title));
+  }
+  if (isLnWallet) {
+    var lnParent = lightningParentOf(st, acc.id);
+    addMeta('Lightning', 'Wallet in ' + (lnParent ? lnParent.name : 'a BTC account') + ' · amounts in sats', 'Lightning wallet');
   }
   if (acc.address) addMeta('Label', acc.address, 'Label');
   if (acc.description) addMeta('Description', acc.description, 'Description');
@@ -257,7 +277,7 @@ function renderAccountDetail(st, id) {
   }
   var qtyExactTxt = null;
   if (pos) {
-    try { var qtyScopeIds = [acc.id]; members.forEach(function (m) { qtyScopeIds.push(m.id); }); qtyExactTxt = exactQtyHeldString(dtrades, qtyScopeIds, pos.symbol); } catch (eQ) { qtyExactTxt = null; }
+    try { var qtyScopeIds = [acc.id]; members.forEach(function (m) { qtyScopeIds.push(m.id); }); lnFold.forEach(function (w) { qtyScopeIds.push(w.id); }); qtyExactTxt = exactQtyHeldString(dtrades, qtyScopeIds, pos.symbol); } catch (eQ) { qtyExactTxt = null; }
   }
   // Pending income in the account's own asset (unclaimed ADA on an ADA
   // wallet) belongs to the address total, as explorers show it: Quantity and
@@ -287,6 +307,9 @@ function renderAccountDetail(st, id) {
     var qtyCard = statCard(qtyLabel, qtyDisplayTrim(totalTxt, ownSym) + ' ' + ownSym, Number(totalTxt));
     if (hasOwnLent) qtyCard.title = qtyDisplayTrim(exactToStringFixed(ownLent.scaled, ownDec), ownSym) + ' ' + ownSym + ' lent out (still yours; see the balance sheet)';
     stats.appendChild(qtyCard);
+  } else if (isLnWallet) {
+    // A Lightning wallet is denominated in sats.
+    stats.appendChild(statCard('Balance (sats)', pos ? fmtSats(qtyExactTxt !== null && qtyExactTxt !== undefined ? qtyExactTxt : pos.qtyHeld, true) : '—', pos ? pos.qtyHeld : null));
   } else {
     stats.appendChild(statCard('Quantity', pos ? ((qtyExactTxt !== null && qtyExactTxt !== undefined ? qtyDisplayTrim(qtyExactTxt, pos.symbol) : fmtQty(pos.qtyHeld, pos.symbol)) + ' ' + String(pos.symbol || '').toUpperCase()) : '—', pos ? pos.qtyHeld : null));
   }
@@ -413,6 +436,14 @@ function renderAccountDetail(st, id) {
   }
   var debtSection = buildDebtPositionsSection(st, acc, members, host, stats, debtSummaryForDetail);
   buildStakeRewardsSection(st, acc, members, host, debtSection);
+  // Lightning: the parent shows its wallets (with the on-chain / Lightning
+  // split); a wallet shows its channels.
+  try {
+    if (!rangeIssue && !isCashAccD) {
+      if (isLnWallet) buildLightningChannelsSection(st, acc, host, dtrades);
+      else if (lnFold.length) buildLightningWalletsSection(st, acc, host, dtrades, [acc.id].concat(members.map(function (m) { return m.id; })), lnFold, (typeof pfDet !== 'undefined' && pfDet) ? pfDet.byAccount : null);
+    }
+  } catch (eLn) { /* Lightning never breaks the detail view */ }
   // Group mains: merged ledgers in the group currency plus sub-account
   // cards instead of the spent/fees lines and the trade history below.
   if (members.length) {

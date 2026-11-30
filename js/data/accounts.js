@@ -292,8 +292,9 @@ function expandDeleteIds(st, ids) {
   (ids || []).forEach(function (id) {
     if (typeof id === 'string' && id !== '' && accountById(st, id)) set[id] = true;
   });
+  // Group members and Lightning wallets go with the account they fold into.
   Object.keys(set).forEach(function (id) {
-    groupMembers(st, id).forEach(function (m) { set[m.id] = true; });
+    foldMembers(st, id).forEach(function (m) { set[m.id] = true; });
   });
   return Object.keys(set);
 }

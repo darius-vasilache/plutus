@@ -80,7 +80,7 @@ function summaryLifetimeCost(st, rows, dtrades, visibleAccounts) {
   (visibleAccounts || []).forEach(function (account) {
     if (!account || !account.id) return;
     included[account.id] = true;
-    groupMembers(st, account.id).forEach(function (member) { included[member.id] = true; });
+    foldMembers(st, account.id).forEach(function (member) { included[member.id] = true; });
   });
   var buyBySym = {};
   (dtrades || []).forEach(function (t) {
@@ -248,7 +248,7 @@ function debtAccountsForScope(st, baseAccounts) {
   var seen = dict();
   (baseAccounts || []).forEach(function (account) {
     if (!account || !account.id) return;
-    var scope = [account].concat(groupMembers(st, account.id) || []);
+    var scope = [account].concat(foldMembers(st, account.id) || []);
     scope.forEach(function (item) {
       if (!item || !item.id || seen[item.id]) return;
       seen[item.id] = true;

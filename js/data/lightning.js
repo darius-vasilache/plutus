@@ -360,3 +360,20 @@ function lightningFoldIds(st, acc) {
   if (!acc || acc.lightning) return [];
   return lightningWalletsOf(st, acc.id).map(function (w) { return w.id; });
 }
+
+// Home folding: accounts that never get a card of their own (group members
+// fold into their main, Lightning wallets into their on-chain parent).
+function isFoldedAway(st, id) {
+  return !!groupMainOf(st, id) || !!lightningParentOf(st, id);
+}
+
+// Everything whose figures fold into `id` on home and in totals scoped to
+// it: its group members, plus the Lightning wallets of it and of each member.
+function foldMembers(st, id) {
+  var out = groupMembers(st, id).slice();
+  var owners = [accountById(st, id)].concat(out);
+  owners.forEach(function (o) {
+    if (o) lightningWalletsOf(st, o.id).forEach(function (w) { out.push(w); });
+  });
+  return out;
+}

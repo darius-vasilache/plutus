@@ -103,11 +103,13 @@ function deleteAccount(id) {
   if (!acc) return; // unknown id: no write, no dialog
   var n = accountTrades(st, id).length;
   var doomedSubs = groupMembers(st, id);
+  var doomedWallets = foldMembers(st, id).filter(isLightningAccount);
   var debtBlock = debtAccountDeleteBlock(st, expandDeleteIds(st, [id]));
   if (debtBlock) { showBanner(debtBlock); return; }
   var msg = 'Delete account "' + acc.name + '" (' + acc.ticker + ')' +
     (n ? ' and its ' + n + ' trade' + (n === 1 ? '' : 's') : '') +
     (doomedSubs.length ? ' and delete ' + doomedSubs.length + ' sub-account' + (doomedSubs.length === 1 ? '' : 's') + ' with all their trades' : '') +
+    (doomedWallets.length ? ' and its ' + doomedWallets.length + ' Lightning wallet' + (doomedWallets.length === 1 ? '' : 's') + ' with their channels and records' : '') +
     '?' + sharedTransfersNote(sharedTransfersOutside(st, expandDeleteIds(st, [id]))) + ' This cannot be undone.';
   confirmAction('Delete account', msg, 'Delete', true).then(function (ok) {
     if (!ok) return;

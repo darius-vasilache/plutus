@@ -386,6 +386,11 @@ function buildGroupSubs(st, members, host, dtrades, main, method) {
       var mm = (pf && pf.byAccount) ? pf.byAccount[m.id] : null;
       var arr = [];
       if (mm) mm.forEach(function (r) { arr.push(r); });
+      // A member's Lightning wallets fold into its card, as on home.
+      lightningWalletsOf(st, m.id).forEach(function (w) {
+        var wm = (pf && pf.byAccount) ? pf.byAccount[w.id] : null;
+        if (wm) wm.forEach(function (r) { arr.push(r); });
+      });
       arr.sort(function (a, b) { return a.symbol < b.symbol ? -1 : a.symbol > b.symbol ? 1 : 0; });
       perRows[m.id] = arr;
     });
@@ -393,7 +398,7 @@ function buildGroupSubs(st, members, host, dtrades, main, method) {
     members.forEach(function (m) { perRows[m.id] = []; });
   }
   members.forEach(function (m) {
-    wrap.appendChild(accountCardEl(st, m, perRows[m.id] || [], dtrades, main, true, [m.id]));
+    wrap.appendChild(accountCardEl(st, m, perRows[m.id] || [], dtrades, main, true, [m.id].concat(lightningWalletsOf(st, m.id).map(function (w) { return w.id; }))));
   });
   wrap.addEventListener('click', function (e) {
     if (!e || !e.target || !e.target.closest) return;
