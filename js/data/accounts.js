@@ -71,6 +71,20 @@ function normalizeAccount(a, accountList) {
   if (isValidStakeRewards(a, accountList || [a]) && Array.isArray(a.stakeRewards) && a.stakeRewards.length) {
     out.stakeRewards = a.stakeRewards.map(normalizeStakeReward);
   }
+  // Lightning wallet (js/data/lightning.js): a BTC account linked to its
+  // on-chain parent. An invalid block is dropped (the account stays a plain
+  // BTC account; the original survives in the recovery copy) and a wallet
+  // never joins an account group.
+  if (a && a.lightning !== undefined && a.lightning !== null && isValidLightningBlock(a, accountList || [a])) {
+    out.lightning = normalizeLightningBlock(a.lightning);
+    try { delete out.groupCurrency; } catch (e) { out.groupCurrency = undefined; }
+  }
+  // Nothing groups under a Lightning wallet: such a link is dropped.
+  if (out.groupId && (accountList || []).some(function (m) {
+    return m && m.id === out.groupId && m.lightning && isValidLightningBlock(m, accountList);
+  })) {
+    try { delete out.groupId; } catch (e) { out.groupId = undefined; }
+  }
   return out;
 }
 
@@ -278,8 +292,9 @@ function expandDeleteIds(st, ids) {
   (ids || []).forEach(function (id) {
     if (typeof id === 'string' && id !== '' && accountById(st, id)) set[id] = true;
   });
+  // Group members and Lightning wallets go with the account they fold into.
   Object.keys(set).forEach(function (id) {
-    groupMembers(st, id).forEach(function (m) { set[m.id] = true; });
+    foldMembers(st, id).forEach(function (m) { set[m.id] = true; });
   });
   return Object.keys(set);
 }

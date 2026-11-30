@@ -100,9 +100,23 @@ function fmtQty(n, symbol) {
   var v = Number(n);
   if (!isFinite(v)) return '—';
   // BTC always shows all 8 decimals (satoshis): 0.1 -> 0.10000000,
-  // 1 -> 1.00000000. XMR always shows all 12 decimals (piconero):
+  // 1 -> 1.00000000, plus msat digits (11 decimals) when a Lightning
+  // amount has them. XMR always shows all 12 decimals (piconero):
   // 0.1 -> 0.100000000000. Other assets keep trimmed display.
   if (s === 'BTC') {
+    // Sub-satoshi (Lightning msat) digits print only when they exist.
+    var btcRaw = (typeof n === 'number') ? String(n) : n;
+    var msatSc = btcMsatDigits(n);
+    if (msatSc !== null && msatSc % 1000n !== 0n) {
+      // Floats hold 11 decimals exactly only for small amounts; larger
+      // ones print the exact digits instead.
+      if (Math.abs(v) >= 1e4) return btcFixedText(btcRaw);
+      try {
+        return new Intl.NumberFormat(undefined, { minimumFractionDigits: 11, maximumFractionDigits: 11 }).format(v);
+      } catch (e0) {
+        return btcFixedText(btcRaw);
+      }
+    }
     try {
       if (!btcQtyFmt) btcQtyFmt = new Intl.NumberFormat(undefined, { minimumFractionDigits: 8, maximumFractionDigits: 8 });
       return btcQtyFmt.format(v);

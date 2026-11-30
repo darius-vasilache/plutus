@@ -73,12 +73,13 @@ function init() {
   if (back && !back.getAttribute('data-wired')) {
     back.setAttribute('data-wired', '1');
     back.addEventListener('click', function (e) {
-      // Back climbs one level: a sub-account returns to its main, anything
-      // else returns home. Stateless — no trail to go stale.
+      // Back climbs one level: a sub-account returns to its main, a
+      // Lightning wallet to its on-chain account, anything else returns
+      // home. Stateless — no trail to go stale.
       var main = null;
       try {
         var cur = accountDetailId();
-        if (cur) main = groupMainOf(peekState(), cur);
+        if (cur) main = groupMainOf(peekState(), cur) || lightningParentOf(peekState(), cur);
       } catch (err) { main = null; }
       if (e && e.preventDefault) e.preventDefault();
       if (main) navTo(main.id);

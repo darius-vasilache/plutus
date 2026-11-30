@@ -103,11 +103,13 @@ function deleteAccount(id) {
   if (!acc) return; // unknown id: no write, no dialog
   var n = accountTrades(st, id).length;
   var doomedSubs = groupMembers(st, id);
-  var debtBlock = debtAccountDeleteBlock(st, expandDeleteIds(st, [id]));
+  var doomedWallets = foldMembers(st, id).filter(isLightningAccount);
+  var debtBlock = debtAccountDeleteBlock(st, expandDeleteIds(st, [id])) || lightningAccountDeleteBlock(st, expandDeleteIds(st, [id]));
   if (debtBlock) { showBanner(debtBlock); return; }
   var msg = 'Delete account "' + acc.name + '" (' + acc.ticker + ')' +
     (n ? ' and its ' + n + ' trade' + (n === 1 ? '' : 's') : '') +
     (doomedSubs.length ? ' and delete ' + doomedSubs.length + ' sub-account' + (doomedSubs.length === 1 ? '' : 's') + ' with all their trades' : '') +
+    (doomedWallets.length ? ' and its ' + doomedWallets.length + ' Lightning wallet' + (doomedWallets.length === 1 ? '' : 's') + ' with their channels and records' : '') +
     '?' + sharedTransfersNote(sharedTransfersOutside(st, expandDeleteIds(st, [id]))) + ' This cannot be undone.';
   confirmAction('Delete account', msg, 'Delete', true).then(function (ok) {
     if (!ok) return;
@@ -115,7 +117,7 @@ function deleteAccount(id) {
     if (!accountById(s2, id)) return;
     var inSet = {};
     expandDeleteIds(s2, [id]).forEach(function (x) { inSet[x] = true; });
-    var debtBlockNow = debtAccountDeleteBlock(s2, Object.keys(inSet));
+    var debtBlockNow = debtAccountDeleteBlock(s2, Object.keys(inSet)) || lightningAccountDeleteBlock(s2, Object.keys(inSet));
     if (debtBlockNow) { showBanner(debtBlockNow); return; }
     s2.trades = (s2.trades || []).filter(function (t) {
       if (!t) return true;
@@ -191,6 +193,8 @@ function deleteTrade(id) {
   var doomed = null;
   (st.trades || []).forEach(function (t) { if (t && t.id === id) doomed = t; });
   if (!doomed) return; // unknown id: no write
+  // A Lightning channel record goes as its whole channel event.
+  if (doomed.channel && deleteChannelRecord(doomed)) return;
   // Swap legs live and die as a pair: deleting one side alone would orphan
   // the other (a costless sale booking phantom gains, or a purposeless buy
   // inflating holdings) and corrupt P&L.

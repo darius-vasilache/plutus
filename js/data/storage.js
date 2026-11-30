@@ -122,6 +122,10 @@ function accountFieldIssues(a, accounts) {
       (typeof a.groupCurrency !== 'string' || MAIN_CURRENCIES.indexOf(a.groupCurrency.trim().toUpperCase()) === -1)) n++;
   if (a.debtPositions !== undefined && a.debtPositions !== null && !isValidDebtPositions(a, accounts)) n++;
   if (a.stakeRewards !== undefined && a.stakeRewards !== null && !isValidStakeRewards(a, accounts)) n++;
+  if (a.lightning !== undefined && a.lightning !== null && !isValidLightningBlock(a, accounts)) n++;
+  if (fieldPresent(a.groupId) && (accounts || []).some(function (m) {
+    return m && m.id === a.groupId && m.lightning && isValidLightningBlock(m, accounts);
+  })) n++;
   return n;
 }
 

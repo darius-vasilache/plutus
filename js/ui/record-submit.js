@@ -242,6 +242,7 @@ function learnLedgerLabel(st, trade) {
 function onTradeSubmit(ev) {
   if (ev && ev.preventDefault) ev.preventDefault();
   if (tradeSubmitBusy) return; // a save is already running: ignore repeat presses / Enter
+  if (uiVal('t-side', 'buy') === 'channel') { submitLightningChannel(); return; }
   tradeFormError(null);
   var st0 = loadState();
   var main = st0.settings.mainCurrency;
@@ -385,10 +386,10 @@ function onTradeSubmit(ev) {
     var sentScSave = exactScaledOf(qtyRaw, symDecSave);
     var sentOkSave = sentScSave !== null && sentScSave > 0n;
     if (!sentOkSave) { tradeFormError('Enter how much you sent (> 0).'); return; }
-    var precBad = qtyOverPrecise(qtyRaw, symbol) || qtyOverPrecise(uiVal('t-selfrecv', ''), symbol);
-    srcRows.forEach(function (sr) { if (qtyOverPrecise(sr.qty, symbol) || qtyOverPrecise(sr.fee, symbol)) precBad = true; });
-    recRows.forEach(function (rr) { if (qtyOverPrecise(rr.qty, symbol) || qtyOverPrecise(rr.fee, symbol)) precBad = true; });
-    if (precBad) { tradeFormError(qtyPrecisionError(symbol)); return; }
+    var precBad = qtyOverPrecise(qtyRaw, symbol, acc) || qtyOverPrecise(uiVal('t-selfrecv', ''), symbol, acc);
+    srcRows.forEach(function (sr) { if (qtyOverPrecise(sr.qty, symbol, acc) || qtyOverPrecise(sr.fee, symbol, acc)) precBad = true; });
+    recRows.forEach(function (rr) { if (qtyOverPrecise(rr.qty, symbol, acc) || qtyOverPrecise(rr.fee, symbol, acc)) precBad = true; });
+    if (precBad) { tradeFormError(qtyPrecisionError(symbol, acc)); return; }
     if (recRows.length > TRANSFER_MAX_OUTPUTS) { tradeFormError('Too many recipients (max 20).'); return; }
     var seenAcc = {};
     var sumQSc = 0n, sumFSc = 0n, crossN = 0, crossOne = null;
@@ -511,7 +512,7 @@ function onTradeSubmit(ev) {
   if (!symbol || !/^[A-Z0-9._-]{1,12}$/.test(symbol)) { tradeFormError('Account ticker looks invalid.'); return; }
   if (!isFinite(fee) || fee < 0) { tradeFormError('Fee must be >= 0.'); return; }
   if (!isFinite(networkFee) || networkFee < 0) { tradeFormError('Transfer fees must be >= 0.'); return; }
-  if (qtyOverPrecise(qtyRaw, symbol)) { tradeFormError(qtyPrecisionError(symbol)); return; }
+  if (qtyOverPrecise(qtyRaw, symbol, acc)) { tradeFormError(qtyPrecisionError(symbol, acc)); return; }
   var qty = (side === 'expense' && String(qtyRaw).trim() === '') ? null : exactQtyValue(qtyRaw, symbol);
   var qtyChk = Number(qty);
   var total = (String(totalRaw).trim() === '') ? (side === 'buy' || side === 'sell' ? NaN : 0) : Number(totalRaw);
@@ -726,6 +727,10 @@ function onTradeSubmit(ev) {
           return;
         }
       } catch (e2) { /* ignore */ }
+      // Lightning: whole sats on-chain, msat-exact wallet balances, records
+      // only inside a channel wallet's lifetime.
+      var lnErrE = lightningDraftError(st, trade, editingTradeId);
+      if (lnErrE) { tradeFormError(lnErrE); lockSubmit(false, 'Save changes'); return; }
       st.trades[idx] = trade;
       learnLedgerLabel(st, trade);
       txidDupApply(st, [trade], txDup);
@@ -818,6 +823,8 @@ function onTradeSubmit(ev) {
         return;
       }
     } catch (e3) { /* validation continues; engine clamps anyway */ }
+    var lnErrN = lightningDraftError(st, trade, null);
+    if (lnErrN) { tradeFormError(lnErrN); lockSubmit(false, 'Add record'); return; }
     st.trades.push(trade);
     learnLedgerLabel(st, trade);
     txidDupApply(st, [trade], txDup);

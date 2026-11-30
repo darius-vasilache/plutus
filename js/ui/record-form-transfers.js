@@ -143,6 +143,7 @@ function addRecipientRow(data) {
     '<label class="rec-spend-wrap" hidden><input type="checkbox" class="rec-spend" checked> Spend (counts as expense — untick for a neutral hand-over)</label>' +
     '<button type="button" class="rec-remove quiet">Remove</button>';
   list.appendChild(row);
+  try { lnInstallRowSats(row); } catch (eS) { /* amounts stay in the asset */ }
   function changed() { try { syncRecipientRowMode(row); } catch (e) { /* ignore */ } try { refreshSourceAccounts(); } catch (e) { /* ignore */ } try { syncTransferFeePreview(); } catch (e) { /* ignore */ } }
   var kind = row.querySelector('.rec-kind');
   if (kind) kind.addEventListener('change', function () { try { refreshRecipientAccounts(); } catch (e) { /* ignore */ } changed(); });
@@ -292,6 +293,7 @@ function addSourceRow(data) {
     '<label class="src-auto-wrap"><input type="checkbox" class="src-auto" checked> Auto fee</label>' +
     '</div>';
   list.appendChild(row);
+  try { lnInstallRowSats(row); } catch (eS) { /* amounts stay in the asset */ }
   function changed() { try { syncSourceRowMode(row); } catch (e) { /* ignore */ } try { refreshSourceAccounts(); refreshRecipientAccounts(); } catch (e) { /* ignore */ } try { syncTransferFeePreview(); } catch (e) { /* ignore */ } }
   var acct = row.querySelector('.src-account');
   if (acct) acct.addEventListener('change', changed);
@@ -490,7 +492,9 @@ function syncTransferFeePreview() {
   var sym = '', tick = '';
   try {
     var acc = accountById(peekState(), uiVal('t-account', ''));
-    if (acc) { tick = String(acc.ticker).trim().toUpperCase(); sym = ' ' + tick; symDec = qtyDecimals(tick); }
+    // Entry precision: on-chain BTC splits fees in whole sats, a Lightning
+    // wallet in msat.
+    if (acc) { tick = String(acc.ticker).trim().toUpperCase(); sym = ' ' + tick; symDec = qtyEntryDecimals(tick, acc); }
   } catch (e) { sym = ''; tick = ''; }
   if (!feeInput) return;
   try { feeInput.setAttribute('readonly', ''); } catch (e) { /* ignore */ }
@@ -584,7 +588,7 @@ function syncTransferFeePreview() {
 
   // --- Legacy single-source mode (no explicit sources, or single auto source) ---
   if (qtyEl) qtyEl.readOnly = false;
-  var sentSc = exactScaledOf(uiVal('t-qty', ''), 8);
+  var sentSc = exactScaledOf(uiVal('t-qty', ''), symDec);
   if (sentSc === null) sentSc = 0n;
   var sentOk = sentSc > 0n;
   if (!sentOk) {

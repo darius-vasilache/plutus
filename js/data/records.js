@@ -74,6 +74,8 @@ function isValidImportTrade(t, accountIds, accounts) {
   }
   // txid is optional reference metadata; any string/number is accepted.
   if (!isValidTxid(t.txid)) return false;
+  // Lightning channel link (js/data/lightning.js): optional, well-formed.
+  if (!isValidChannelLink(t.channel)) return false;
   // attachment (invoice/receipt) is optional metadata; plain trades without
   // it must keep validating — when present it must be well-formed
   if (t.attachment !== undefined && t.attachment !== null && !isValidAttachment(t.attachment)) return false;

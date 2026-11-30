@@ -31,8 +31,14 @@ function submitNewSwap(ctx) {
   if (swapTotal !== null && (!isFinite(swapTotal) || swapTotal <= 0)) { tradeFormError('Fiat value must be > 0 — or leave it empty to calculate it automatically.'); return; }
   if (!isValidCurrencyCode(swapCcy)) { tradeFormError('Currency code invalid.'); return; }
   if (!isFinite(feeS) || feeS < 0) { tradeFormError('Fee must be >= 0.'); return; }
+  // BTC legs: whole sats on-chain, msat in a Lightning wallet (the grid
+  // itself would silently keep up to 11 decimals).
+  if (fromSym === 'BTC' && qtyOverPrecise(uiVal('t-qty', ''), fromSym, acc)) { tradeFormError(qtyPrecisionError(fromSym, acc)); return; }
+  if (toSym === 'BTC' && qtyOverPrecise(uiVal('t-toqty', ''), toSym, toAccSwap)) { tradeFormError(qtyPrecisionError(toSym, toAccSwap)); return; }
   var swapDraftSell = { type: 'sell', symbol: fromSym, qty: fromQty, accountId: accountId, date: date };
   var swapDraftBuy = { type: 'buy', symbol: toSym, qty: toQty, accountId: toAccSwap.id, date: date };
+  var lnSwapErr = lightningDraftError(st0, swapDraftSell, null) || lightningDraftError(st0, swapDraftBuy, null);
+  if (lnSwapErr) { tradeFormError(lnSwapErr); return; }
   var swapConflict = heldTimelineConflict(st0.trades, [swapDraftSell, swapDraftBuy], null);
   if (swapConflict) {
     tradeFormError(heldConflictMessage(swapConflict, [swapDraftSell, swapDraftBuy], st0));
@@ -177,8 +183,12 @@ function submitSwapEdit(ctx) {
   if (totalE !== null && (!isFinite(totalE) || totalE <= 0)) { tradeFormError('Fiat value must be > 0 — or leave it empty to calculate it automatically.'); return; }
   if (!isValidCurrencyCode(swapCcyE)) { tradeFormError('Currency code invalid.'); return; }
   if (!isFinite(feeE) || feeE < 0) { tradeFormError('Fee must be >= 0.'); return; }
+  if (fromSymE === 'BTC' && qtyOverPrecise(uiVal('t-qty', ''), fromSymE, fromAccE)) { tradeFormError(qtyPrecisionError(fromSymE, fromAccE)); return; }
+  if (toSymE === 'BTC' && qtyOverPrecise(uiVal('t-toqty', ''), toSymE, toAccE)) { tradeFormError(qtyPrecisionError(toSymE, toAccE)); return; }
   var sellDraftE = { id: pairE.sell.id, type: 'sell', symbol: fromSymE, qty: fromQtyE, accountId: fromAccE.id, date: date };
   var buyDraftE = { id: pairE.buy.id, type: 'buy', symbol: toSymE, qty: toQtyE, accountId: toAccE.id, date: date };
+  var lnSwapErrE = lightningDraftError(st0, sellDraftE, pairE.sell.id) || lightningDraftError(st0, buyDraftE, pairE.buy.id);
+  if (lnSwapErrE) { tradeFormError(lnSwapErrE); return; }
   try {
     var cSellE = heldTimelineConflict(st0.trades, sellDraftE, pairE.sell.id);
     if (cSellE) { tradeFormError(heldConflictMessage(cSellE, [sellDraftE], st0)); return; }
