@@ -195,6 +195,8 @@ function deleteTrade(id) {
   if (!doomed) return; // unknown id: no write
   // A Lightning channel record goes as its whole channel event.
   if (doomed.channel && deleteChannelRecord(doomed)) return;
+  // A routing / rebalancing share goes with its whole node entry.
+  if (doomed.lnGroup && deleteNodeRecord(doomed)) return;
   // Swap legs live and die as a pair: deleting one side alone would orphan
   // the other (a costless sale booking phantom gains, or a purposeless buy
   // inflating holdings) and corrupt P&L.

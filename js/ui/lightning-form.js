@@ -1,17 +1,26 @@
 'use strict';
 // Lightning channel record: a record type of on-chain BTC accounts ("Lightning
-// channel") inside the record dialog, with three actions — Open, Splice,
-// Close. The panel replaces the regular fields while the type is selected;
-// saving runs the bookkeeping in js/data/lightning-channels.js. Editing a
-// channel's record (or a channel card's buttons) reopens this panel on that
-// event. Also: the Lightning section / Channels section buttons and the
-// "Add Lightning wallet" menu entry.
+// channel") inside the record dialog, with four actions — Open, Splice,
+// Close, Routing. The panel replaces the regular fields while the type is
+// selected; saving runs the bookkeeping in js/data/lightning-channels.js.
+// Editing a channel's record (or a channel card's buttons) reopens this
+// panel on that event. Also: the Lightning section / Channels section
+// buttons and the "Add Lightning wallet" menu entry.
+//
+// A channel can be funded by several accounts (one physical channel, the
+// sats of several Plutus accounts): the open and splice-in take funding
+// lines, a close splits what came back by share, and the Routing action
+// records a node's routing income or rebalancing fees split by share. The
+// line editors live in js/ui/lightning-lines.js.
 
 var lnFormAction = 'open';
 // Account the panel's account pickers were last defaulted for.
 var lnDefaultsFor = null;
-// Edit context: { action: 'open'|'splice'|'close', channelId, spliceId? } or null.
+// Edit context: { action: 'open'|'splice'|'close', channelId, spliceId? },
+// { action: 'node', groupId } or null.
 var lnFormEdit = null;
+// Channel the close rows were built for.
+var lnCloseRowsFor = null;
 
 function lightningChannelEligible(acc) {
   return !!(acc && !isLightningAccount(acc) && String(acc.ticker || '').toUpperCase() === 'BTC' &&
@@ -34,6 +43,21 @@ function lnInput(id, ph, mode) {
   return '<input id="' + id + '" autocomplete="off" spellcheck="false"' + (mode ? ' inputmode="' + mode + '"' : '') + ' placeholder="' + ph + '">';
 }
 
+function lnDateInput(id) {
+  return '<input id="' + id + '" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="DD/MM/YYYY" maxlength="10">';
+}
+
+// A field holding a line editor: label, rows, then its buttons.
+function lnLinesField(id, label, hint, buttons) {
+  return '<div class="ln-field ln-lines-field" id="' + id + '-row"><span class="fld-label">' + label +
+    (hint ? infoPill(hint, id + '-hint') : '') + '</span><div class="ln-lines" id="' + id + '"></div>' +
+    (buttons ? '<div class="ln-lines-actions">' + buttons + '</div>' : '') + '</div>';
+}
+
+function lnSplitButton(key) {
+  return '<button type="button" class="quiet ln-split-btn" data-ln-split="' + key + '" aria-pressed="false">Edit split</button>';
+}
+
 function buildChannelPanel() {
   if (document.getElementById('t-channel')) return;
   var form = document.getElementById('trade-form');
@@ -54,42 +78,57 @@ function buildChannelPanel() {
     '<div class="ln-action-toggle" role="radiogroup" aria-label="Channel event">' +
     '<button type="button" role="radio" data-ln-action="open" aria-checked="true">Open</button>' +
     '<button type="button" role="radio" data-ln-action="splice" aria-checked="false">Splice</button>' +
-    '<button type="button" role="radio" data-ln-action="close" aria-checked="false">Close</button></div>' +
+    '<button type="button" role="radio" data-ln-action="close" aria-checked="false">Close</button>' +
+    '<button type="button" role="radio" data-ln-action="node" aria-checked="false">Routing</button></div>' +
     '<p class="fld-hint ln-intro" id="ln-intro"></p>' +
     // Splice / close: which channel.
-    lnField('ln-channel', 'Channel', 'The channel this event belongs to — only this account’s open channels are listed.', '<select id="ln-channel"></select>') +
+    lnField('ln-channel', 'Channel', 'The channel this event belongs to — open channels this account owns a share of.', '<select id="ln-channel"></select>') +
     // Open
     '<div data-ln-for="open">' +
-    lnField('ln-funder', 'Who funded it', 'Me: sats leave an on-chain account. Peer / LSP: they opened it to you (inbound liquidity) — nothing leaves on-chain. Both: a dual-funded channel.',
+    lnField('ln-funder', 'Who funded it', 'Me: sats leave on-chain accounts. Peer / LSP: they opened it to you (inbound liquidity) — nothing leaves on-chain. Both: a dual-funded channel.',
       '<select id="ln-funder"><option value="self">Me</option><option value="peer">Peer / LSP</option><option value="dual">Both (dual-funded)</option></select>') +
-    lnField('ln-wallet', 'Into Lightning wallet', 'One wallet holds all its channels; its balance is what your Lightning wallet shows.', '<select id="ln-wallet"></select>') +
+    lnLinesField('ln-lines', 'Funded from', 'Each Plutus account that put sats in, and how many. One physical channel can hold the sats of several accounts: each account’s part lands in its own Lightning wallet and only that account can spend it.',
+      '<button type="button" class="ghost" id="ln-add-line">+ Add funding account</button>' + lnSplitButton('open')) +
+    lnField('ln-wallet', 'Into Lightning wallet', 'The wallet the peer’s channel opens into.', '<select id="ln-wallet"></select>') +
     lnField('ln-wallet-name', 'New wallet name', '', lnInput('ln-wallet-name', 'e.g. Lightning, Phoenix, my node')) +
-    lnField('ln-source', 'Funded from', 'The on-chain BTC account the sats left.', '<select id="ln-source"></select>') +
-    lnField('ln-amount', 'Your contribution (sats)', 'What lands in the channel on your side — whole sats.', lnInput('ln-amount', 'e.g. 1000000', 'numeric')) +
-    lnField('ln-chainfee', 'On-chain fee (sats)', 'The miner fee of the funding transaction (enter it on one channel of a batch open).', lnInput('ln-chainfee', 'e.g. 1500', 'numeric')) +
+    lnField('ln-chainfee', 'On-chain fee (sats)', 'The miner fee of the funding transaction (enter it on one channel of a batch open). Split over the funding accounts by their parts unless you edit the split.', lnInput('ln-chainfee', 'e.g. 1500', 'numeric')) +
     lnField('ln-peeramt', 'Peer’s contribution (sats)', 'What the peer put in — information only, it is not yours.', lnInput('ln-peeramt', 'e.g. 2000000', 'decimal')) +
     lnField('ln-lnfee', 'Fees taken in Lightning (sats, optional)', 'Liquidity / LSP fees or amounts the channel held back, paid from the Lightning balance. Millisats allowed.', lnInput('ln-lnfee', 'e.g. 2500.5', 'decimal')) +
     lnField('ln-peer', 'Peer / LSP (optional)', '', lnInput('ln-peer', 'e.g. ACINQ, a node alias or pubkey')) +
+    lnField('ln-node', 'Your node (optional)', 'A name for the node this channel runs on. Routing income is shared over the channels of one node.', lnInput('ln-node', 'e.g. Home node') + '<datalist id="ln-node-list"></datalist>') +
     '</div>' +
     // Splice
     '<div data-ln-for="splice">' +
     lnField('ln-dir', 'Direction', 'Splice in adds on-chain sats to the channel; splice out takes sats out without closing it.',
       '<select id="ln-dir"><option value="in">Splice in (add sats)</option><option value="out">Splice out (take sats out)</option></select>') +
-    lnField('ln-sp-account', 'On-chain account', '', '<select id="ln-sp-account"></select>') +
+    lnLinesField('ln-sp-lines', 'Added from', 'Each account that added sats; its part lands in its own Lightning wallet.',
+      '<button type="button" class="ghost" id="ln-sp-add-line">+ Add funding account</button>' + lnSplitButton('splice')) +
+    lnLinesField('ln-sp-out', 'Taken out of', 'Each wallet owning a share that the sats left, and where they went.',
+      '<button type="button" class="ghost" id="ln-sp-add-out">+ Add wallet</button>' + lnSplitButton('splice-out')) +
     lnField('ln-sp-payee', 'Paid to (optional)', '', lnInput('ln-sp-payee', 'e.g. an exchange, a person')) +
-    lnField('ln-sp-amount', 'Amount (sats)', 'Arriving on the other side — whole sats.', lnInput('ln-sp-amount', 'e.g. 500000', 'numeric')) +
-    lnField('ln-sp-fee', 'On-chain fee (sats)', '', lnInput('ln-sp-fee', 'e.g. 700', 'numeric')) +
+    lnField('ln-sp-fee', 'On-chain fee (sats)', 'Split over the lines by their amounts unless you edit the split.', lnInput('ln-sp-fee', 'e.g. 700', 'numeric')) +
     '</div>' +
     // Close
     '<div data-ln-for="close">' +
     lnField('ln-cl-kind', 'How it closed', 'Force-closed funds stay time-locked for a while before you can spend them.',
       '<select id="ln-cl-kind"><option value="coop">Cooperative</option><option value="force">Force close</option></select>') +
     lnField('ln-cl-by', 'Closed by', '', '<select id="ln-cl-by"><option value="self">Me</option><option value="peer">The peer</option></select>') +
-    lnField('ln-cl-avail', 'Funds available on', 'When the time lock ends (DD/MM/YYYY). Until then they show as pending.', '<input id="ln-cl-avail" type="text" inputmode="numeric" autocomplete="off" placeholder="DD/MM/YYYY" maxlength="10">') +
-    lnField('ln-cl-leaves', 'Leaves Lightning (sats)', 'The channel’s balance on your side when it closed. Millisats allowed. Prefilled with the whole wallet when this is its only open channel.', lnInput('ln-cl-leaves', 'e.g. 1398465.433', 'decimal')) +
+    lnField('ln-cl-avail', 'Funds available on', 'When the time lock ends (DD/MM/YYYY). Until then they show as pending.', lnDateInput('ln-cl-avail')) +
+    lnField('ln-cl-leaves', 'Leaves Lightning (sats)', 'The channel’s balance on your side when it closed. Millisats allowed. Prefilled when this is the only open channel of the wallets that own it.', lnInput('ln-cl-leaves', 'e.g. 1398465.433', 'decimal')) +
     lnField('ln-cl-dest', 'Arrives in', '', '<select id="ln-cl-dest"></select>') +
     lnField('ln-cl-arrives', 'Arrives on-chain (sats)', 'What reached the on-chain address — whole sats. 0 when nothing came back.', lnInput('ln-cl-arrives', 'e.g. 1397800', 'numeric')) +
     lnField('ln-cl-cost', 'Close cost (sats)', 'Leaves Lightning − arrives on-chain: the closing fee, the trimmed millisats, anchors and anything in flight.', '<input id="ln-cl-cost" readonly tabindex="-1">') +
+    lnLinesField('ln-cl-lines', 'Split by account', 'The channel holds the shares of several accounts: what each one’s wallet sent out, what came back to it and where. Split by share unless you edit it.', lnSplitButton('close')) +
+    '</div>' +
+    // Routing (node income / rebalancing fees)
+    '<div data-ln-for="node">' +
+    lnField('ln-nd-kind', 'What', 'Routing income: fees your node earned forwarding other people’s payments. Rebalancing fee: what moving liquidity between your channels cost.',
+      '<select id="ln-nd-kind"><option value="routing">Routing income</option><option value="rebalance">Rebalancing fee</option></select>') +
+    lnField('ln-nd-node', 'Node', 'Shared by the wallets owning a share of this node’s open channels on the date.', '<select id="ln-nd-node"></select>') +
+    '<div class="ln-field ln-period" id="ln-nd-period-row"><span class="fld-label">Period (optional)</span><div class="ln-period-inputs">' +
+    lnDateInput('ln-nd-from') + '<span aria-hidden="true">–</span>' + lnDateInput('ln-nd-to') + '</div></div>' +
+    lnField('ln-nd-total', 'Total (sats)', 'Millisats allowed.', lnInput('ln-nd-total', 'e.g. 1234', 'decimal')) +
+    lnLinesField('ln-nd-lines', 'Split by account', 'Each wallet’s share, by its part of the node on the date unless you edit it.', lnSplitButton('node')) +
     '</div>' +
     // Ids (open / splice: funding; close: closing tx)
     '<div data-ln-ids="1">' +
@@ -98,12 +137,14 @@ function buildChannelPanel() {
     lnField('ln-scid', 'Channel id (optional)', 'The short channel id, block x transaction x output. It exists once the funding confirms — you can add it later.', lnInput('ln-scid', 'e.g. 834567x1234x1')) +
     '</div>' +
     lnField('ln-cl-txid', 'Closing transaction id (optional)', '', lnInput('ln-cl-txid', '64 hex characters')) +
-    lnField('ln-date', 'Date', 'Format DD/MM/YYYY.', '<input id="ln-date" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="DD/MM/YYYY" maxlength="10">') +
+    lnField('ln-date', 'Date', 'Format DD/MM/YYYY.', lnDateInput('ln-date')) +
     lnField('ln-note', 'Note (optional)', '', '<textarea id="ln-note" rows="2" autocomplete="off"></textarea>') +
     '<p class="ln-preview" id="ln-preview" role="status"></p>' +
     '<div class="ln-edit-actions" id="ln-edit-actions" hidden><button type="button" class="quiet danger" id="ln-delete-event">Delete this event</button></div>';
   if (dock) form.insertBefore(p, dock); else form.appendChild(p);
-  ['ln-date', 'ln-cl-avail'].forEach(function (id) { var el = document.getElementById(id); if (el && typeof wireDateInput === 'function') wireDateInput(el); });
+  var nodeIn = document.getElementById('ln-node');
+  if (nodeIn) nodeIn.setAttribute('list', 'ln-node-list');
+  ['ln-date', 'ln-cl-avail', 'ln-nd-from', 'ln-nd-to'].forEach(function (id) { var el = document.getElementById(id); if (el && typeof wireDateInput === 'function') wireDateInput(el); });
   Array.prototype.forEach.call(p.querySelectorAll('.ln-action-toggle button'), function (b) {
     b.addEventListener('click', function () {
       if (b.disabled) return;
@@ -111,13 +152,45 @@ function buildChannelPanel() {
       syncChannelPanel(true);
     });
   });
-  ['ln-funder', 'ln-wallet', 'ln-dir', 'ln-channel', 'ln-cl-kind'].forEach(function (id) {
+  ['ln-funder', 'ln-wallet', 'ln-dir', 'ln-channel', 'ln-cl-kind', 'ln-nd-node', 'ln-nd-kind'].forEach(function (id) {
     var el = document.getElementById(id);
-    if (el) el.addEventListener('change', function () { syncChannelPanel(id === 'ln-channel' || id === 'ln-dir'); });
+    if (el) el.addEventListener('change', function () { syncChannelPanel(id === 'ln-channel' || id === 'ln-dir' || id === 'ln-nd-node'); });
   });
-  ['ln-amount', 'ln-chainfee', 'ln-sp-amount', 'ln-sp-fee', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-lnfee', 'ln-peeramt'].forEach(function (id) {
+  ['ln-date'].forEach(function (id) {
     var el = document.getElementById(id);
-    if (el) el.addEventListener('input', lnPreview);
+    if (el) { el.addEventListener('change', lnLinesChanged); el.addEventListener('input', lnLinesChanged); }
+  });
+  ['ln-chainfee', 'ln-sp-fee', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-lnfee', 'ln-peeramt', 'ln-nd-total'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('input', lnLinesChanged);
+  });
+  var addLine = document.getElementById('ln-add-line');
+  if (addLine) addLine.addEventListener('click', function () {
+    lnAddFundingRow('ln-lines', { accountId: lnNextAccount('ln-lines') }, { channelId: lnFormEdit ? lnFormEdit.channelId : null });
+    lnLinesChanged();
+  });
+  var addSp = document.getElementById('ln-sp-add-line');
+  if (addSp) addSp.addEventListener('click', function () {
+    lnAddFundingRow('ln-sp-lines', { accountId: lnNextAccount('ln-sp-lines') }, { noLnFee: true, channelId: lnVal('ln-channel') });
+    lnLinesChanged();
+  });
+  var addOut = document.getElementById('ln-sp-add-out');
+  if (addOut) addOut.addEventListener('click', function () {
+    var owners = lnChannelOwners(peekState(), lnVal('ln-channel'));
+    var used = dict();
+    lnRows('ln-sp-out').forEach(function (r) { used[lnRowVal(r, 'ln-line-wallet')] = true; });
+    var next = owners.filter(function (id) { return !used[id]; })[0] || owners[0];
+    var w = accountById(peekState(), next);
+    lnAddOutRow('ln-sp-out', { walletId: next, accountId: w && w.lightning ? w.lightning.parentId : '' }, owners);
+    lnLinesChanged();
+  });
+  Array.prototype.forEach.call(p.querySelectorAll('[data-ln-split]'), function (b) {
+    b.addEventListener('click', function () {
+      var key = b.getAttribute('data-ln-split');
+      var k = key === 'splice-out' ? 'splice' : key;
+      lnSplitManual[k] = !lnSplitManual[k];
+      lnLinesChanged();
+    });
   });
   var del = document.getElementById('ln-delete-event');
   if (del) del.addEventListener('click', lnDeleteEditedEvent);
@@ -126,21 +199,29 @@ function buildChannelPanel() {
 function lnVal(id) { return String(uiVal(id, '') || '').trim(); }
 function lnShow(id, on) { var el = document.getElementById(id); if (el) el.hidden = !on; }
 
-// The account the record is made on (the on-chain parent).
+// The account the record is made on (an on-chain account).
 function lnFormAccount(st) {
   return accountById(st || peekState(), uiVal('t-account', ''));
 }
 
-// Channels of the form account's wallets (open ones; plus the edited one).
+// Channels the form account owns a share of (open ones; plus the edited
+// one): [{ wallet (host), channel }].
 function lnFormChannels(st, acc, includeId) {
   var out = [];
   if (!acc) return out;
+  var seen = dict();
   lightningWalletsOf(st, acc.id).forEach(function (w) {
-    lightningChannels(w).forEach(function (ch) {
-      if (!ch.close || ch.id === includeId) out.push({ wallet: w, channel: ch });
+    lightningWalletChannels(st, w).forEach(function (e) {
+      if (seen[e.channel.id]) return;
+      if (!e.channel.close || e.channel.id === includeId) { seen[e.channel.id] = true; out.push({ wallet: e.host, channel: e.channel }); }
     });
   });
   return out;
+}
+
+function lnChannelOwners(st, channelId) {
+  var found = channelId ? lightningFindChannel(st, channelId) : null;
+  return found ? lightningChannelWalletIds(st, found.wallet.id, channelId) : [];
 }
 
 function lnOnchainAccounts(st) {
@@ -154,6 +235,10 @@ function lnFillSelect(id, items, keep) {
   el.innerHTML = '';
   items.forEach(function (it) { el.appendChild(lnOpt(it[0], it[1])); });
   if (cur && items.some(function (it) { return it[0] === cur; })) el.value = cur;
+}
+
+function lnNodeLabel(n) {
+  return n === '' ? 'Channels without a node name' : n;
 }
 
 // Show the panel's fields for the current action / funder and refresh its
@@ -177,81 +262,189 @@ function syncChannelPanel(prefill) {
   var isOpen = lnFormAction === 'open';
   var isSplice = lnFormAction === 'splice';
   var isClose = lnFormAction === 'close';
+  var isNode = lnFormAction === 'node';
   // Channel pick list (splice / close).
   var chs = lnFormChannels(st, acc, lnFormEdit ? lnFormEdit.channelId : null);
-  lnShow('ln-channel-row', !isOpen);
+  lnShow('ln-channel-row', isSplice || isClose);
   lnFillSelect('ln-channel', chs.map(function (e) {
     return [e.channel.id, lnChannelTitle(e.channel) + ' · ' + e.wallet.name];
   }), true);
-  if (lnFormEdit && !isOpen) { var cs = document.getElementById('ln-channel'); if (cs) { cs.value = lnFormEdit.channelId; cs.disabled = true; } }
-  else { var cs2 = document.getElementById('ln-channel'); if (cs2) cs2.disabled = false; }
+  var cs = document.getElementById('ln-channel');
+  if (cs) {
+    if (lnFormEdit && (isSplice || isClose)) { cs.value = lnFormEdit.channelId; cs.disabled = true; } else cs.disabled = false;
+  }
+  // The account pickers start on the record's own account (and follow it
+  // when the account changes); an edit keeps what it loaded.
+  var fresh = acc && !editing && lnDefaultsFor !== acc.id;
+  if (fresh) {
+    lnDefaultsFor = acc.id;
+    lnSplitManual = { open: false, splice: false, close: false, node: false };
+    ['ln-lines', 'ln-sp-lines', 'ln-sp-out', 'ln-cl-lines', 'ln-nd-lines'].forEach(function (id) { var c = document.getElementById(id); if (c) c.innerHTML = ''; });
+    lnCloseRowsFor = null;
+    uiSetVal('ln-cl-dest', acc.id);
+    var last = lnLastNode(st);
+    if (last && !lnVal('ln-node')) uiSetVal('ln-node', last);
+  }
   // Open
   var funder = uiVal('ln-funder', 'self');
   var self = funder !== 'peer';
-  var wallets = acc ? lightningWalletsOf(st, acc.id).filter(function (w) { return lightningWalletStatus(w) !== 'archived'; }) : [];
+  if (isOpen && self && acc && !lnRows('ln-lines').length) lnAddFundingRow('ln-lines', { accountId: acc.id }, { channelId: null });
+  lnShow('ln-lines-row', isOpen && self);
+  var wallets = acc ? lightningWalletsOf(st, acc.id).filter(function (w) { return lightningWalletStatus(w) !== 'archived' && !w.lightning.custodial; }) : [];
   lnFillSelect('ln-wallet', wallets.map(function (w) { return [w.id, w.name]; }).concat([['__new', '+ New Lightning wallet']]), true);
   var wSel = document.getElementById('ln-wallet');
   if (wSel) wSel.disabled = !!(lnFormEdit && isOpen);
-  lnShow('ln-wallet-name-row', isOpen && uiVal('ln-wallet', '__new') === '__new' && !editing);
-  lnFillSelect('ln-source', onchain, true);
-  lnShow('ln-source-row', isOpen && self);
-  lnShow('ln-amount-row', isOpen && self);
+  lnShow('ln-wallet-row', isOpen && !self);
+  lnShow('ln-wallet-name-row', isOpen && !self && uiVal('ln-wallet', '__new') === '__new' && !editing);
   lnShow('ln-chainfee-row', isOpen && self);
   lnShow('ln-peeramt-row', isOpen && funder !== 'self');
+  var dl = document.getElementById('ln-node-list');
+  if (dl) {
+    dl.innerHTML = '';
+    lightningNodes(st).filter(function (n) { return n; }).forEach(function (n) { dl.appendChild(lnOpt(n, n)); });
+  }
   // Splice
   var dir = uiVal('ln-dir', 'in');
-  lnFillSelect('ln-sp-account', (dir === 'out' ? [['', 'Paid to someone outside']] : []).concat(onchain), true);
-  lnShow('ln-sp-payee-row', isSplice && dir === 'out' && lnVal('ln-sp-account') === '');
+  var chId = lnVal('ln-channel');
+  var owners = lnChannelOwners(st, chId);
+  if (isSplice && prefill && !editing) {
+    ['ln-sp-lines', 'ln-sp-out'].forEach(function (id) { var c = document.getElementById(id); if (c) c.innerHTML = ''; });
+  }
+  if (isSplice && dir === 'in' && acc && !lnRows('ln-sp-lines').length) {
+    lnAddFundingRow('ln-sp-lines', { accountId: acc.id }, { noLnFee: true, channelId: chId });
+  }
+  if (isSplice && dir === 'out' && owners.length && !lnRows('ln-sp-out').length) {
+    var mine = owners.filter(function (id) { var w = accountById(st, id); return w && acc && w.lightning.parentId === acc.id; })[0] || owners[0];
+    var mw = accountById(st, mine);
+    lnAddOutRow('ln-sp-out', { walletId: mine, accountId: mw && mw.lightning ? mw.lightning.parentId : '' }, owners);
+  }
+  lnShow('ln-sp-lines-row', isSplice && dir === 'in');
+  lnShow('ln-sp-out-row', isSplice && dir === 'out');
+  var outside = lnRows('ln-sp-out').some(function (r) { return lnRowVal(r, 'ln-line-dest') === ''; });
+  lnShow('ln-sp-payee-row', isSplice && dir === 'out' && outside);
   // Close
   lnFillSelect('ln-cl-dest', onchain, true);
-  // The account pickers start on the record's own account (and follow it
-  // when the account changes); an edit keeps what it loaded.
-  if (acc && !editing && lnDefaultsFor !== acc.id) {
-    lnDefaultsFor = acc.id;
-    uiSetVal('ln-source', acc.id);
-    uiSetVal('ln-sp-account', acc.id);
-    uiSetVal('ln-cl-dest', acc.id);
+  var shared = owners.length > 1;
+  lnShow('ln-cl-dest-row', isClose && !shared);
+  lnShow('ln-cl-lines-row', isClose && shared);
+  lnShow('ln-cl-cost-row', isClose);
+  if (isClose && shared && lnCloseRowsFor !== chId) {
+    lnBuildCloseRows('ln-cl-lines', st, chId, null);
+    lnCloseRowsFor = chId;
   }
   lnShow('ln-cl-avail-row', isClose && uiVal('ln-cl-kind', 'coop') === 'force');
   if (prefill && isClose && !lnFormEdit) lnPrefillClose(st);
+  // Routing
+  if (isNode) {
+    var nodes = lightningNodes(st);
+    var curNode = uiVal('ln-nd-node', '');
+    if (lnFormEdit && lnFormEdit.node !== undefined && nodes.indexOf(lnFormEdit.node) === -1) nodes.push(lnFormEdit.node);
+    lnFillSelect('ln-nd-node', nodes.map(function (n) { return [n === '' ? '__none' : n, lnNodeLabel(n)]; }), true);
+    if (!curNode && lnFormEdit && lnFormEdit.node !== undefined) uiSetVal('ln-nd-node', lnFormEdit.node === '' ? '__none' : lnFormEdit.node);
+    lnSyncNodeRows(st, prefill);
+  }
   // Ids
   var ids = panel.querySelector('[data-ln-ids]');
-  if (ids) ids.hidden = isClose;
+  if (ids) ids.hidden = isClose || isNode;
   lnShow('ln-cl-txid-row', isClose);
   var txLabel = document.querySelector('label[for="ln-txid"]');
   if (txLabel && txLabel.firstChild) txLabel.firstChild.nodeValue = isSplice ? 'Splice transaction id (optional)' : 'Funding transaction id';
   var intro = document.getElementById('ln-intro');
   if (intro) {
     intro.textContent = isOpen
-      ? 'Opening a channel moves sats from on-chain into a Lightning wallet (created on the first open). The wallet shows inside this account, in sats.'
+      ? 'Opening a channel moves sats from on-chain into Lightning. Several accounts can fund one channel: each part lands in that account’s own Lightning wallet.'
       : isSplice ? 'Resize an open channel without closing it.'
-        : 'The sats come back on-chain; whatever did not come back is the close cost.';
+        : isClose ? 'The sats come back on-chain; whatever did not come back is the close cost.'
+          : 'Routing income and rebalancing fees of a node, shared by the accounts owning its channels.';
   }
   var sub = document.getElementById('t-submit');
-  if (sub && !tradeSubmitBusy) sub.textContent = editing ? 'Save changes' : (isOpen ? 'Open channel' : isSplice ? 'Save splice' : 'Close channel');
+  if (sub && !tradeSubmitBusy) sub.textContent = editing ? 'Save changes' : (isOpen ? 'Open channel' : isSplice ? 'Save splice' : isClose ? 'Close channel' : 'Save');
   lnShow('ln-edit-actions', editing);
-  lnPreview();
+  lnLinesChanged();
 }
 
-// Close defaults: when the picked channel is the only open one of its
-// wallet, the whole wallet balance leaves.
+// The node name of the most recently opened channel ('' when none).
+function lnLastNode(st) {
+  var best = null;
+  lightningAllChannels(st).forEach(function (e) {
+    if (lightningNodeOf(e.channel) && (!best || e.channel.openedAt >= best.openedAt)) best = e.channel;
+  });
+  return best ? lightningNodeOf(best) : '';
+}
+
+function lnSelectedNode() {
+  var v = uiVal('ln-nd-node', '');
+  return v === '__none' ? '' : v;
+}
+
+// Node rows: the wallets owning the node's channels open on the date (plus
+// the wallets of the entry being edited).
+function lnSyncNodeRows(st, rebuild) {
+  var date = lnParseDate('ln-date');
+  var day = date && date !== 'bad' ? date : todayStr();
+  var ids = lightningNodeWalletIds(st, lnSelectedNode(), day);
+  if (lnFormEdit && lnFormEdit.action === 'node') {
+    lightningNodeGroupRecords(st.trades, lnFormEdit.groupId).forEach(function (t) { if (ids.indexOf(t.accountId) === -1) ids.push(t.accountId); });
+  }
+  var have = lnRows('ln-nd-lines').map(function (r) { return r.getAttribute('data-wallet'); });
+  if (rebuild || have.join() !== ids.join()) lnBuildNodeRows('ln-nd-lines', st, ids, null);
+  var empty = !ids.length;
+  var c = document.getElementById('ln-nd-lines');
+  if (c && empty) c.innerHTML = '<p class="fld-hint">No channel of this node was open on that date.</p>';
+}
+
+// Close defaults: when every wallet owning the channel has it as its only
+// open channel, all their balances leave.
 function lnPrefillClose(st) {
   var id = lnVal('ln-channel');
   var found = id ? lightningFindChannel(st, id) : null;
   if (!found) return;
-  var openInWallet = lightningChannels(found.wallet).filter(function (c) { return !c.close; });
-  if (openInWallet.length === 1) {
-    var bal = lightningBalanceAt(st.trades, found.wallet.id, null);
-    uiSetVal('ln-cl-leaves', btcToSatsText(exactNumOrStr(bal > 0n ? bal : 0n, LIGHTNING_DECIMALS)));
-  } else {
-    uiSetVal('ln-cl-leaves', '');
-  }
+  var owners = lightningChannelWalletIds(st, found.wallet.id, id);
+  var total = 0n;
+  var only = owners.every(function (wid) {
+    var w = accountById(st, wid);
+    var open = lightningWalletChannels(st, w).filter(function (e) { return !e.channel.close; });
+    if (open.length !== 1) return false;
+    var bal = lightningBalanceAt(st.trades, wid, null);
+    if (bal > 0n) total += bal;
+    return true;
+  });
+  uiSetVal('ln-cl-leaves', only ? btcToSatsText(exactNumOrStr(total, LIGHTNING_DECIMALS)) : '');
 }
+
+// Any typed value changed: refresh the computed splits, then the preview.
+function lnLinesChanged() {
+  var st = peekState();
+  var date = lnParseDate('ln-date');
+  var day = date && date !== 'bad' ? date : todayStr();
+  try {
+    if (lnFormAction === 'open') {
+      lnSyncFeeSplit('open', 'ln-lines', [{ id: 'ln-chainfee', cls: 'ln-line-fee', unit: 1000n }, { id: 'ln-lnfee', cls: 'ln-line-lnfee' }]);
+    } else if (lnFormAction === 'splice') {
+      if (uiVal('ln-dir', 'in') === 'in') lnSyncFeeSplit('splice', 'ln-sp-lines', [{ id: 'ln-sp-fee', cls: 'ln-line-fee', unit: 1000n }]);
+      else lnSyncFeeSplit('splice', 'ln-sp-out', [{ id: 'ln-sp-fee', cls: 'ln-line-fee', unit: 1000n }]);
+      var sb = document.querySelector('[data-ln-split="splice-out"]');
+      var si = document.querySelector('[data-ln-split="splice"]');
+      if (sb && si) { sb.hidden = si.hidden || uiVal('ln-dir', 'in') === 'in'; if (uiVal('ln-dir', 'in') === 'out') { sb.hidden = lnRows('ln-sp-out').length < 2; sb.textContent = si.textContent; sb.setAttribute('aria-pressed', si.getAttribute('aria-pressed')); } }
+      var outside = lnRows('ln-sp-out').some(function (r) { return lnRowVal(r, 'ln-line-dest') === ''; });
+      lnShow('ln-sp-payee-row', uiVal('ln-dir', 'in') === 'out' && outside);
+    } else if (lnFormAction === 'close') {
+      if (lnRows('ln-cl-lines').length) lnSyncCloseSplit(st, 'ln-cl-lines', lnVal('ln-channel'), day);
+    } else if (lnFormAction === 'node') {
+      lnSyncNodeRows(st, false);
+      lnSyncNodeSplit(st, 'ln-nd-lines', lnSelectedNode(), day);
+    }
+  } catch (e) { /* the preview stays quiet */ }
+  lnPreview();
+}
+
+function lnSats(msat) { return fmtSats(exactNumOrStr(msat, LIGHTNING_DECIMALS)); }
 
 function lnPreview() {
   var out = document.getElementById('ln-preview');
   if (!out) return;
   var txt = '';
+  var st = peekState();
   try {
     if (lnFormAction === 'close') {
       var l = lnSatsMsat(lnVal('ln-cl-leaves'), true);
@@ -259,20 +452,36 @@ function lnPreview() {
       if (l !== null && a !== null) {
         var cost = l - a;
         uiSetVal('ln-cl-cost', cost >= 0n ? btcToSatsText(exactNumOrStr(cost, LIGHTNING_DECIMALS)) : '');
-        if (cost < 0n) txt = fmtSats(exactNumOrStr(-cost, LIGHTNING_DECIMALS)) + ' more came back than the channel held — booked as income.';
-        else if (l > 0n && a === 0n) txt = 'Nothing came back: the ' + fmtSats(exactNumOrStr(l, LIGHTNING_DECIMALS)) + ' are booked as lost.';
+        if (cost < 0n) txt = lnSats(-cost) + ' more came back than the channel held — booked as income.';
+        else if (l > 0n && a === 0n) txt = 'Nothing came back: the ' + lnSats(l) + ' are booked as lost.';
       } else uiSetVal('ln-cl-cost', '');
     } else if (lnFormAction === 'open' && uiVal('ln-funder', 'self') !== 'peer') {
-      var am = lnSatsMsat(lnVal('ln-amount'), true);
-      var fe = lnSatsMsat(lnVal('ln-chainfee'), true);
-      if (am !== null && fe !== null && am > 0n) txt = fmtSats(exactNumOrStr(am + fe, LIGHTNING_DECIMALS)) + ' leave on-chain, ' + fmtSats(exactNumOrStr(am, LIGHTNING_DECIMALS)) + ' arrive in Lightning.';
+      var rows = lnReadFundingLines('ln-lines');
+      if (rows.length === 1) {
+        var am = lnSatsMsat(rows[0].amountSats, true);
+        var fe = lnSatsMsat(lnVal('ln-chainfee'), true);
+        if (am !== null && fe !== null && am > 0n) txt = lnSats(am + fe) + ' leave on-chain, ' + lnSats(am) + ' arrive in Lightning.';
+      } else if (rows.length > 1) {
+        var tot = 0n;
+        var bits = [];
+        rows.forEach(function (r) {
+          var a2 = lnSatsMsat(r.amountSats, true) || 0n;
+          var f2 = lnSatsMsat(r.feeSats, true) || 0n;
+          tot += a2;
+          var acc = accountById(st, r.accountId);
+          if (a2 > 0n) bits.push((acc ? acc.name : '?') + ' ' + lnSats(a2 + f2));
+        });
+        if (tot > 0n) txt = 'Channel ' + lnSats(tot) + ' from your side. Leaving on-chain: ' + bits.join(' · ') + '.';
+      }
     } else if (lnFormAction === 'splice') {
-      var sa = lnSatsMsat(lnVal('ln-sp-amount'), true);
+      var list = uiVal('ln-dir', 'in') === 'in' ? lnReadFundingLines('ln-sp-lines') : lnReadOutLines('ln-sp-out');
+      var sa = 0n;
+      list.forEach(function (r) { sa += lnSatsMsat(r.amountSats, true) || 0n; });
       var sf = lnSatsMsat(lnVal('ln-sp-fee'), true);
-      if (sa !== null && sf !== null && sa > 0n) {
+      if (sf !== null && sa > 0n) {
         txt = uiVal('ln-dir', 'in') === 'in'
-          ? fmtSats(exactNumOrStr(sa + sf, LIGHTNING_DECIMALS)) + ' leave on-chain, ' + fmtSats(exactNumOrStr(sa, LIGHTNING_DECIMALS)) + ' arrive in Lightning.'
-          : fmtSats(exactNumOrStr(sa + sf, LIGHTNING_DECIMALS)) + ' leave Lightning, ' + fmtSats(exactNumOrStr(sa, LIGHTNING_DECIMALS)) + ' arrive on-chain.';
+          ? lnSats(sa + sf) + ' leave on-chain, ' + lnSats(sa) + ' arrive in Lightning.'
+          : lnSats(sa + sf) + ' leave Lightning, ' + lnSats(sa) + ' arrive on-chain.';
       }
     }
   } catch (e) { txt = ''; }
@@ -293,19 +502,25 @@ function syncChannelMode(on) {
     syncChannelPanel(true);
   } else {
     var sub = document.getElementById('t-submit');
-    if (sub && !tradeSubmitBusy && /channel|splice/i.test(sub.textContent)) sub.textContent = editingTradeId ? 'Save changes' : 'Add record';
+    if (sub && !tradeSubmitBusy && /channel|splice|^save$/i.test(sub.textContent)) sub.textContent = editingTradeId ? 'Save changes' : 'Add record';
   }
 }
 
 function lnResetPanel() {
-  ['ln-wallet-name', 'ln-amount', 'ln-chainfee', 'ln-peeramt', 'ln-lnfee', 'ln-peer', 'ln-sp-payee', 'ln-sp-amount', 'ln-sp-fee',
-    'ln-cl-avail', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-cl-cost', 'ln-txid', 'ln-vout', 'ln-scid', 'ln-cl-txid', 'ln-note'].forEach(function (id) { uiSetVal(id, ''); });
+  ['ln-wallet-name', 'ln-chainfee', 'ln-peeramt', 'ln-lnfee', 'ln-peer', 'ln-node', 'ln-sp-payee', 'ln-sp-fee',
+    'ln-cl-avail', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-cl-cost', 'ln-txid', 'ln-vout', 'ln-scid', 'ln-cl-txid', 'ln-note',
+    'ln-nd-from', 'ln-nd-to', 'ln-nd-total'].forEach(function (id) { uiSetVal(id, ''); });
   uiSetVal('ln-funder', 'self');
   uiSetVal('ln-dir', 'in');
   uiSetVal('ln-cl-kind', 'coop');
   uiSetVal('ln-cl-by', 'self');
-  ['ln-wallet', 'ln-source', 'ln-sp-account', 'ln-cl-dest', 'ln-channel'].forEach(function (id) { var el = document.getElementById(id); if (el) el.value = ''; });
+  uiSetVal('ln-nd-kind', 'routing');
+  ['ln-wallet', 'ln-cl-dest', 'ln-channel', 'ln-nd-node'].forEach(function (id) { var el = document.getElementById(id); if (el) el.value = ''; });
+  ['ln-lines', 'ln-sp-lines', 'ln-sp-out', 'ln-cl-lines', 'ln-nd-lines'].forEach(function (id) { var c = document.getElementById(id); if (c) c.innerHTML = ''; });
+  ['ln-chainfee', 'ln-lnfee', 'ln-sp-fee', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-nd-total'].forEach(function (id) { var el = document.getElementById(id); if (el) { el.readOnly = false; el.tabIndex = 0; } });
   uiSetVal('ln-date', todayDmy());
+  lnSplitManual = { open: false, splice: false, close: false, node: false };
+  lnCloseRowsFor = null;
   lnFormEdit = null;
   lnFormAction = 'open';
   lnDefaultsFor = null;
@@ -314,7 +529,7 @@ function lnResetPanel() {
 }
 
 // Open the record dialog on the channel type. opts: { action, channelId,
-// walletId, edit: { action, channelId, spliceId } }.
+// walletId, node, edit: { action, channelId, spliceId } | { action: 'node', groupId, node } }.
 function openChannelForm(parentId, opts) {
   opts = opts || {};
   var target = openPrefillTrade(parentId, true, 'channel');
@@ -326,41 +541,73 @@ function openChannelForm(parentId, opts) {
   var side = document.getElementById('t-side');
   if (side) { side.value = 'channel'; side.disabled = !!lnFormEdit; }
   syncTradeTypeUI();
-  if (opts.walletId) uiSetVal('ln-wallet', opts.walletId);
+  if (opts.walletId) {
+    uiSetVal('ln-wallet', opts.walletId);
+    var row = lnRows('ln-lines')[0];
+    var w = accountById(peekState(), opts.walletId);
+    if (row && w && w.lightning && w.lightning.parentId === parentId) {
+      var sel = row.querySelector('.ln-line-wallet');
+      if (sel) sel.value = opts.walletId;
+      lnSyncFundingRow(peekState(), row, null);
+    }
+  }
   if (opts.channelId) uiSetVal('ln-channel', opts.channelId);
+  if (opts.node !== undefined) uiSetVal('ln-nd-node', opts.node === '' ? '__none' : opts.node);
   if (lnFormEdit) lnFillEdit(lnFormEdit);
   syncChannelPanel(!lnFormEdit);
   var title = document.getElementById('trade-dialog-title');
-  if (title) title.textContent = lnFormEdit ? 'Edit channel ' + (lnFormEdit.action === 'open' ? 'open' : lnFormEdit.action) : 'Lightning channel';
+  if (title) {
+    title.textContent = lnFormEdit
+      ? (lnFormEdit.action === 'node' ? 'Edit routing entry' : 'Edit channel ' + (lnFormEdit.action === 'open' ? 'open' : lnFormEdit.action))
+      : (lnFormAction === 'node' ? 'Routing income / fees' : 'Lightning channel');
+  }
 }
 
-// Prefill the panel from the stored channel event being edited.
+// Prefill the panel from the stored event being edited.
 function lnFillEdit(edit) {
   var st = peekState();
+  if (edit.action === 'node') { lnFillNodeEdit(st, edit); return; }
   var found = lightningFindChannel(st, edit.channelId);
   if (!found) return;
   var ch = found.channel;
-  var w = found.wallet;
+  var host = found.wallet;
   var recs = lightningChannelRecords(st.trades, ch.id);
-  function rec(pred) { for (var i = 0; i < recs.length; i++) if (pred(recs[i].channel)) return recs[i]; return null; }
-  function walletDelta(t) { return t ? (lightningTradeDeltas(t).get(w.id) || 0n) : 0n; }
-  function satsOf(msat) { return btcToSatsText(exactNumOrStr(msat < 0n ? -msat : msat, LIGHTNING_DECIMALS)); }
+  function walletDelta(t) { return t ? (lightningTradeDeltas(t).get(t.channel.walletId) || 0n) : 0n; }
+  function abs(m) { return m < 0n ? -m : m; }
   uiSetVal('ln-channel', ch.id);
   if (edit.action === 'open') {
     uiSetVal('ln-funder', ch.funder);
-    uiSetVal('ln-wallet', w.id);
+    uiSetVal('ln-wallet', host.id);
     uiSetVal('ln-date', fmtDateDmy(ch.openedAt));
-    var o = rec(function (c) { return c.action === 'open'; });
-    if (o) {
-      uiSetVal('ln-source', o.accountId);
-      uiSetVal('ln-amount', satsOf(walletDelta(o)));
-      uiSetVal('ln-chainfee', btcToSatsText(o.networkFee || 0));
-      uiSetVal('ln-note', o.note || '');
-    } else if (ch.note) uiSetVal('ln-note', ch.note);
-    var f = rec(function (c) { return c.action === 'fee'; });
-    if (f) uiSetVal('ln-lnfee', satsOf(walletDelta(f)));
+    var opens = recs.filter(function (t) { return t.channel.action === 'open'; });
+    var fees = recs.filter(function (t) { return t.channel.action === 'fee'; });
+    var feeOf = dict();
+    fees.forEach(function (t) { feeOf[t.channel.walletId] = (feeOf[t.channel.walletId] || 0n) + abs(walletDelta(t)); });
+    var lines = opens.map(function (t) {
+      return {
+        accountId: t.accountId, walletId: t.channel.walletId, amount: abs(walletDelta(t)),
+        fee: exactScaledOf(t.networkFee || 0, LIGHTNING_DECIMALS) || 0n, lnFee: feeOf[t.channel.walletId] || 0n
+      };
+    });
+    var chainTot = lines.reduce(function (a, l) { return a + l.fee; }, 0n);
+    var lnTot = ch.funder === 'peer' ? fees.reduce(function (a, t) { return a + abs(walletDelta(t)); }, 0n) : lines.reduce(function (a, l) { return a + l.lnFee; }, 0n);
+    // Manual split when the stored fees are not the automatic split.
+    var autoChain = lightningSplit(chainTot, lines.map(function (l) { return l.amount; }), 1000n);
+    var autoLn = lightningSplit(lnTot, lines.map(function (l) { return l.amount; }), lnUnitFor(lnTot));
+    lnSplitManual.open = lines.some(function (l, i) { return l.fee !== autoChain[i] || l.lnFee !== autoLn[i]; });
+    var c = document.getElementById('ln-lines');
+    if (c) c.innerHTML = '';
+    lines.forEach(function (l) {
+      lnAddFundingRow('ln-lines', { accountId: l.accountId, walletId: l.walletId, amountSats: lnMsatText(l.amount),
+        feeSats: l.fee ? lnMsatText(l.fee) : '', lnFeeSats: l.lnFee ? lnMsatText(l.lnFee) : '' }, { channelId: ch.id });
+    });
+    uiSetVal('ln-chainfee', chainTot ? lnMsatText(chainTot) : '');
+    uiSetVal('ln-lnfee', lnTot ? lnMsatText(lnTot) : '');
+    var noteRec = opens[0];
+    uiSetVal('ln-note', noteRec ? (noteRec.note || '') : (ch.note || ''));
     if (lnPresent(ch.peerAmount)) uiSetVal('ln-peeramt', btcToSatsText(ch.peerAmount));
     uiSetVal('ln-peer', ch.peer || '');
+    uiSetVal('ln-node', ch.node || '');
     uiSetVal('ln-txid', ch.fundingTxid || '');
     uiSetVal('ln-vout', lnPresent(ch.fundingVout) ? String(ch.fundingVout) : '');
     uiSetVal('ln-scid', ch.scid || '');
@@ -369,19 +616,30 @@ function lnFillEdit(edit) {
     if (!sp) return;
     uiSetVal('ln-dir', sp.direction);
     uiSetVal('ln-date', fmtDateDmy(sp.at));
-    var r = rec(function (c) { return c.spliceId === sp.id; });
-    if (r) {
+    var srecs = recs.filter(function (t) { return t.channel.spliceId === sp.id; });
+    var owners = lightningChannelWalletIds(st, host.id, ch.id);
+    var feeTot = 0n;
+    var amts = [], feesL = [];
+    ['ln-sp-lines', 'ln-sp-out'].forEach(function (id) { var cc = document.getElementById(id); if (cc) cc.innerHTML = ''; });
+    srecs.forEach(function (r) {
       var fee = exactScaledOf(r.networkFee || 0, LIGHTNING_DECIMALS) || 0n;
-      var moved = walletDelta(r);
-      var amt = (moved < 0n ? -moved : moved) - (sp.direction === 'out' ? fee : 0n);
-      uiSetVal('ln-sp-amount', satsOf(amt));
-      uiSetVal('ln-sp-fee', satsOf(fee));
-      var other = sp.direction === 'in' ? r.accountId : ((transferOutputsOf(r)[0] || {}).toAccountId || '');
-      syncChannelPanel(false);
-      uiSetVal('ln-sp-account', other);
-      if (sp.direction === 'out' && !other) uiSetVal('ln-sp-payee', (transferOutputsOf(r)[0] || {}).label || '');
-      uiSetVal('ln-note', r.note || '');
-    }
+      var moved = abs(walletDelta(r));
+      var amt = moved - (sp.direction === 'out' ? fee : 0n);
+      feeTot += fee;
+      amts.push(amt);
+      feesL.push(fee);
+      if (sp.direction === 'in') {
+        lnAddFundingRow('ln-sp-lines', { accountId: r.accountId, walletId: r.channel.walletId, amountSats: lnMsatText(amt), feeSats: fee ? lnMsatText(fee) : '' }, { noLnFee: true, channelId: ch.id });
+      } else {
+        var o = transferOutputsOf(r)[0] || {};
+        lnAddOutRow('ln-sp-out', { walletId: r.channel.walletId, accountId: o.toAccountId || '', amountSats: lnMsatText(amt), feeSats: fee ? lnMsatText(fee) : '' }, owners);
+        if (!o.toAccountId) uiSetVal('ln-sp-payee', o.label || '');
+      }
+    });
+    var autoF = lightningSplit(feeTot, amts, 1000n);
+    lnSplitManual.splice = feesL.some(function (f, i) { return f !== autoF[i]; });
+    uiSetVal('ln-sp-fee', feeTot ? lnMsatText(feeTot) : '');
+    if (srecs[0]) uiSetVal('ln-note', srecs[0].note || '');
     uiSetVal('ln-txid', sp.fundingTxid || '');
     uiSetVal('ln-vout', lnPresent(sp.fundingVout) ? String(sp.fundingVout) : '');
     uiSetVal('ln-scid', sp.scid || '');
@@ -391,17 +649,60 @@ function lnFillEdit(edit) {
     uiSetVal('ln-cl-avail', ch.close.availableAt ? fmtDateDmy(ch.close.availableAt) : '');
     uiSetVal('ln-date', fmtDateDmy(ch.close.at));
     uiSetVal('ln-cl-txid', ch.close.txid || '');
-    var flows = lightningChannelFlows(st, w, ch);
-    uiSetVal('ln-cl-leaves', satsOf(flows.closeLeft));
-    uiSetVal('ln-cl-arrives', satsOf(flows.closeArrived));
-    var cr = rec(function (c) { return c.action === 'close' || c.action === 'close-surplus'; });
-    if (cr) {
+    var flows = lightningChannelFlows(st, null, ch);
+    uiSetVal('ln-cl-leaves', lnMsatText(flows.closeLeft));
+    uiSetVal('ln-cl-arrives', lnMsatText(flows.closeArrived));
+    var ownersC = lightningChannelWalletIds(st, host.id, ch.id);
+    var values = dict();
+    ownersC.forEach(function (wid) {
+      var f = lightningChannelFlows(st, { id: wid }, ch);
       var dest = '';
-      lightningTradeDeltas(cr).forEach(function (v, accId) { if (accId !== w.id && v > 0n) dest = accId; });
-      if (dest) uiSetVal('ln-cl-dest', dest);
-      if (cr.channel.action === 'close' && cr.type === 'transfer') uiSetVal('ln-note', cr.note || '');
+      recs.forEach(function (t) {
+        if (t.channel.walletId !== wid || (t.channel.action !== 'close' && t.channel.action !== 'close-surplus')) return;
+        lightningTradeDeltas(t).forEach(function (v, accId) { if (accId !== wid && v > 0n) dest = accId; });
+      });
+      values[wid] = { leavesSats: f.closeLeft ? lnMsatText(f.closeLeft) : '', arrivesSats: f.closeArrived ? lnMsatText(f.closeArrived) : '', destId: dest };
+      if (dest && ownersC.length === 1) uiSetVal('ln-cl-dest', dest);
+    });
+    if (ownersC.length > 1) {
+      lnBuildCloseRows('ln-cl-lines', st, ch.id, values);
+      lnCloseRowsFor = ch.id;
+      lnSplitManual.close = true;
     }
+    var cr = recs.filter(function (t) { return t.channel.action === 'close' && t.type === 'transfer'; })[0];
+    if (cr) uiSetVal('ln-note', cr.note || '');
   }
+}
+
+function lnFillNodeEdit(st, edit) {
+  var recs = lightningNodeGroupRecords(st.trades, edit.groupId);
+  if (!recs.length) return;
+  var g = recs[0].lnGroup;
+  edit.node = g.node || '';
+  uiSetVal('ln-nd-kind', g.kind);
+  uiSetVal('ln-date', fmtDateDmy(recs[0].date));
+  uiSetVal('ln-nd-from', g.from ? fmtDateDmy(g.from) : '');
+  uiSetVal('ln-nd-to', g.to ? fmtDateDmy(g.to) : '');
+  var lab = (g.kind === 'routing' ? 'Routing income' : 'Rebalancing fee') + (g.node ? ' · ' + g.node : '');
+  uiSetVal('ln-note', recs[0].note && recs[0].note !== lab ? recs[0].note : '');
+  var nodeSel = document.getElementById('ln-nd-node');
+  if (nodeSel) {
+    lnFillSelect('ln-nd-node', lightningNodes(st).concat(lightningNodes(st).indexOf(edit.node) === -1 ? [edit.node] : []).map(function (n) { return [n === '' ? '__none' : n, lnNodeLabel(n)]; }), false);
+    uiSetVal('ln-nd-node', edit.node === '' ? '__none' : edit.node);
+  }
+  var values = dict();
+  var total = 0n;
+  recs.forEach(function (t) {
+    var m = exactScaledOf(t.qty, LIGHTNING_DECIMALS) || 0n;
+    total += m;
+    values[t.accountId] = lnMsatText(m);
+  });
+  var ids = lightningNodeWalletIds(st, edit.node, recs[0].date);
+  recs.forEach(function (t) { if (ids.indexOf(t.accountId) === -1) ids.push(t.accountId); });
+  ids.forEach(function (id) { if (values[id] === undefined) values[id] = ''; });
+  lnBuildNodeRows('ln-nd-lines', st, ids, values);
+  uiSetVal('ln-nd-total', lnMsatText(total));
+  lnSplitManual.node = true;
 }
 
 function lnParseDate(id) {
@@ -423,31 +724,58 @@ function submitLightningChannel() {
   var res;
   var edit = lnFormEdit;
   if (lnFormAction === 'open') {
+    var funder = uiVal('ln-funder', 'self');
     var walletPick = uiVal('ln-wallet', '__new');
-    res = lightningOpenChannel(st, {
-      parentId: acc.id, channelId: edit ? edit.channelId : undefined,
-      walletId: (!edit && walletPick && walletPick !== '__new') ? walletPick : undefined,
-      newWalletName: lnVal('ln-wallet-name'),
-      funder: uiVal('ln-funder', 'self'), sourceId: lnVal('ln-source') || acc.id, date: date,
-      amountSats: lnVal('ln-amount'), onchainFeeSats: lnVal('ln-chainfee'), lnFeeSats: lnVal('ln-lnfee'),
-      peerAmountSats: lnVal('ln-peeramt'), peer: lnVal('ln-peer'),
+    var inp = {
+      parentId: acc.id, channelId: edit ? edit.channelId : undefined, funder: funder, date: date,
+      onchainFeeSats: lnVal('ln-chainfee'), lnFeeSats: lnVal('ln-lnfee'), feeSplit: lnSplitManual.open ? 'manual' : 'auto',
+      peerAmountSats: lnVal('ln-peeramt'), peer: lnVal('ln-peer'), node: lnVal('ln-node'),
       fundingTxid: lnVal('ln-txid'), fundingVout: lnVal('ln-vout'), scid: lnVal('ln-scid'), note: note
-    });
+    };
+    if (funder === 'peer') {
+      if (!edit && walletPick && walletPick !== '__new') inp.walletId = walletPick;
+      inp.newWalletName = lnVal('ln-wallet-name');
+    } else {
+      inp.lines = lnReadFundingLines('ln-lines');
+      if (!lnSplitManual.open) inp.lines.forEach(function (l) { delete l.feeSats; delete l.lnFeeSats; });
+    }
+    res = lightningOpenChannel(st, inp);
   } else if (lnFormAction === 'splice') {
+    var dir = uiVal('ln-dir', 'in');
+    var sl = dir === 'in' ? lnReadFundingLines('ln-sp-lines') : lnReadOutLines('ln-sp-out');
+    if (!lnSplitManual.splice) sl.forEach(function (l) { delete l.feeSats; });
     res = lightningSpliceChannel(st, {
       channelId: edit ? edit.channelId : lnVal('ln-channel'), spliceId: edit ? edit.spliceId : undefined,
-      date: date, direction: uiVal('ln-dir', 'in'), amountSats: lnVal('ln-sp-amount'), onchainFeeSats: lnVal('ln-sp-fee'),
-      accountId: lnVal('ln-sp-account'), payee: lnVal('ln-sp-payee'),
-      fundingTxid: lnVal('ln-txid'), fundingVout: lnVal('ln-vout'), scid: lnVal('ln-scid'), note: note
+      date: date, direction: dir, lines: sl, onchainFeeSats: lnVal('ln-sp-fee'), feeSplit: lnSplitManual.splice ? 'manual' : 'auto',
+      payee: lnVal('ln-sp-payee'), fundingTxid: lnVal('ln-txid'), fundingVout: lnVal('ln-vout'), scid: lnVal('ln-scid'), note: note
     });
-  } else {
+  } else if (lnFormAction === 'close') {
     var avail = uiVal('ln-cl-kind', 'coop') === 'force' ? lnParseDate('ln-cl-avail') : '';
     if (avail === 'bad') { tradeFormError('“Funds available on” must be a valid date.'); return; }
-    res = lightningCloseChannel(st, {
+    var cin = {
       channelId: edit ? edit.channelId : lnVal('ln-channel'), editing: !!edit, date: date,
       kind: uiVal('ln-cl-kind', 'coop'), by: uiVal('ln-cl-by', 'self'), availableAt: avail,
-      leavesSats: lnVal('ln-cl-leaves'), arrivesSats: lnVal('ln-cl-arrives'), destId: lnVal('ln-cl-dest'),
       txid: lnVal('ln-cl-txid'), note: note
+    };
+    if (lnRows('ln-cl-lines').length) {
+      // Automatic split: recomputed on the save date, exactly as shown.
+      if (!lnSplitManual.close) lnSyncCloseSplit(peekState(), 'ln-cl-lines', cin.channelId, date);
+      cin.lines = lnReadCloseLines('ln-cl-lines');
+    } else {
+      cin.leavesSats = lnVal('ln-cl-leaves');
+      cin.arrivesSats = lnVal('ln-cl-arrives');
+      cin.destId = lnVal('ln-cl-dest');
+    }
+    res = lightningCloseChannel(st, cin);
+  } else {
+    var from = lnParseDate('ln-nd-from'), to = lnParseDate('ln-nd-to');
+    if (from === 'bad' || to === 'bad') { tradeFormError('The period needs valid dates.'); return; }
+    if (!lnSplitManual.node) lnSyncNodeSplit(peekState(), 'ln-nd-lines', lnSelectedNode(), date);
+    var nodeLines = lnReadNodeLines('ln-nd-lines');
+    if (!nodeLines.length) { tradeFormError('No channel of this node was open on that date.'); return; }
+    res = lightningNodeRecord(st, {
+      groupId: edit && edit.action === 'node' ? edit.groupId : undefined, kind: uiVal('ln-nd-kind', 'routing'),
+      node: lnSelectedNode(), date: date, from: from, to: to, lines: nodeLines, note: note
     });
   }
   if (!res || res.error) { tradeFormError((res && res.error) || 'Could not save the channel record.'); return; }
@@ -461,6 +789,8 @@ function submitLightningChannel() {
   var side = document.getElementById('t-side');
   if (side) side.disabled = false;
   closeDialog('trade-dialog');
+  var gone = res.droppedWalletIds || [];
+  if (gone.indexOf(accountDetailId()) !== -1) navTo(acc.id);
   refreshPrices();
   render();
 }
@@ -468,7 +798,8 @@ function submitLightningChannel() {
 function lnDeleteEditedEvent() {
   if (!lnFormEdit) return;
   var edit = lnFormEdit;
-  var label = edit.action === 'open' ? 'this channel (its open record and fees)' : edit.action === 'close' ? 'this close (the channel reopens)' : 'this splice';
+  if (edit.action === 'node') { lnConfirmDeleteNode(edit.groupId, function () { lnFormEdit = null; var s = document.getElementById('t-side'); if (s) s.disabled = false; closeDialog('trade-dialog'); }, tradeFormError); return; }
+  var label = edit.action === 'open' ? 'this channel (its open records and fees, for every account in it)' : edit.action === 'close' ? 'this close (the channel reopens)' : 'this splice';
   confirmAction('Delete channel event', 'Delete ' + label + '? This cannot be undone.', 'Delete', true).then(function (ok) {
     if (!ok) return;
     var st = loadState();
@@ -479,10 +810,22 @@ function lnDeleteEditedEvent() {
     var side = document.getElementById('t-side');
     if (side) side.disabled = false;
     closeDialog('trade-dialog');
-    if (res.walletDeleted && accountDetailId() === res.walletId) {
+    if ((res.droppedWalletIds || []).indexOf(accountDetailId()) !== -1) {
       var parent = accountById(st, uiVal('t-account', ''));
       if (parent) navTo(parent.id); else navHome();
     }
+    render();
+  });
+}
+
+function lnConfirmDeleteNode(groupId, done, fail) {
+  confirmAction('Delete routing entry', 'Delete this entry (every account’s share of it)? This cannot be undone.', 'Delete', true).then(function (ok) {
+    if (!ok) return;
+    var st = loadState();
+    var res = lightningDeleteNodeRecord(st, groupId);
+    if (res.error) { fail(res.error); return; }
+    if (!saveStateGuarded(st)) return;
+    if (done) done();
     render();
   });
 }
@@ -496,13 +839,36 @@ function lnEventOfRecord(t) {
   return { action: 'close', channelId: t.channel.channelId };
 }
 
+// The on-chain account to open the panel on for a record: its wallet's
+// account (or the record's own account when it is on-chain).
+function lnRecordParent(st, t, walletId) {
+  var w = accountById(st, walletId);
+  if (w && w.lightning) return w.lightning.parentId;
+  return t.accountId;
+}
+
 // Record card Edit on a channel record: the channel panel on that event.
 function openChannelEditForRecord(t) {
   var st = peekState();
   var ev = lnEventOfRecord(t);
   var found = ev ? lightningFindChannel(st, ev.channelId) : null;
   if (!found) return false;
-  openChannelForm(found.wallet.lightning.parentId, { edit: ev });
+  openChannelForm(lnRecordParent(st, t, t.channel.walletId), { edit: ev });
+  return true;
+}
+
+// Record card Edit / Delete on a routing share: the whole entry.
+function openNodeEditForRecord(t) {
+  if (!t || !t.lnGroup) return false;
+  var st = peekState();
+  if (!lightningNodeGroupRecords(st.trades, t.lnGroup.id).length) return false;
+  openChannelForm(lnRecordParent(st, t, t.accountId), { edit: { action: 'node', groupId: t.lnGroup.id } });
+  return true;
+}
+
+function deleteNodeRecord(t) {
+  if (!t || !t.lnGroup) return false;
+  lnConfirmDeleteNode(t.lnGroup.id, null, showBanner);
   return true;
 }
 
@@ -513,14 +879,14 @@ function deleteChannelRecord(t) {
   var ev = lnEventOfRecord(t);
   var found = ev ? lightningFindChannel(st, ev.channelId) : null;
   if (!found) return false;
-  var label = ev.action === 'open' ? 'the channel open (the channel and its fees go too)' : ev.action === 'close' ? 'the channel close (the channel reopens)' : 'this splice';
+  var label = ev.action === 'open' ? 'the channel open (the channel and its fees go too, for every account in it)' : ev.action === 'close' ? 'the channel close (the channel reopens)' : 'this splice';
   confirmAction('Delete channel event', 'This record belongs to a Lightning channel. Delete ' + label + '? This cannot be undone.', 'Delete', true).then(function (ok) {
     if (!ok) return;
     var s2 = loadState();
     var res = lightningDeleteEvent(s2, ev.channelId, ev.action, ev.spliceId);
     if (res.error) { showBanner(res.error); return; }
     if (!saveStateGuarded(s2)) return;
-    if (res.walletDeleted && accountDetailId() === res.walletId) navTo(found.wallet.lightning.parentId);
+    if ((res.droppedWalletIds || []).indexOf(accountDetailId()) !== -1) navTo(lnRecordParent(st, t, t.channel.walletId));
     render();
   });
   return true;
@@ -541,17 +907,19 @@ function lnSmallButton(text, label, fn, cls) {
 function lightningSectionActions(st, acc, actions) {
   if (!lightningChannelEligible(acc)) return;
   actions.appendChild(lnSmallButton('+ Channel', 'Open a Lightning channel from ' + acc.name, function () { openChannelForm(acc.id, { action: 'open' }); }));
+  var hasChannels = lightningWalletsOf(st, acc.id).some(function (w) { return lightningWalletChannels(st, w).length > 0; });
+  if (hasChannels) actions.appendChild(lnSmallButton('+ Routing', 'Record routing income or rebalancing fees for ' + acc.name, function () { openChannelForm(acc.id, { action: 'node' }); }));
   actions.appendChild(lnSmallButton('+ Wallet', 'Add a custodial Lightning wallet to ' + acc.name, function () { addLightningWallet(acc.id); }));
 }
 
 function lightningChannelSectionActions(st, wallet, actions) {
   var parent = lightningParentOf(st, wallet.id);
   if (!parent) return;
-  var status = lightningWalletStatus(wallet);
-  if (status !== 'archived') {
+  var status = lightningWalletStatus(wallet, null, st);
+  if (status !== 'archived' && !wallet.lightning.custodial) {
     actions.appendChild(lnSmallButton('+ Channel', 'Open a channel into ' + wallet.name, function () { openChannelForm(parent.id, { action: 'open', walletId: wallet.id }); }));
   }
-  var empty = lightningBalanceAt(st.trades, wallet.id, null) === 0n && !lightningChannels(wallet).some(function (c) { return !c.close; });
+  var empty = lightningBalanceAt(st.trades, wallet.id, null) === 0n && !lightningWalletChannels(st, wallet).some(function (e) { return !e.channel.close; });
   if (status === 'archived') {
     actions.appendChild(lnSmallButton('Restore', 'Restore ' + wallet.name, function () { lnArchive(wallet.id, null); }));
   } else if (empty && (wallet.lightning.custodial || status === 'closed')) {
