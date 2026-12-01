@@ -700,6 +700,13 @@ assert.equal(d.get('b'), 1000000n);
   assert.equal(bal(sa, wOf(sa, 'cold')[0].id), sats(300000));
   assert.equal(bal(sa, 'cold'), sats(500000 - 300000 - 428), 'cold pays its share of the fee (3/7 of 1000, rounded down)');
 
+  // One shared open is one transaction: its legs are no duplicate.
+  assert.equal(C.txidDupStatus(s, opens[0].id), null, 'the legs of one channel event share their txid without a warning');
+  const twin = Object.assign(JSON.parse(JSON.stringify(opens[0])), { id: 'twin', channel: undefined });
+  const sdup = JSON.parse(JSON.stringify(s));
+  sdup.trades.push(twin);
+  assert.ok(C.txidDupStatus(sdup, 'twin'), 'a separate record on that txid still warns');
+
   // --- Node shares: routing income and rebalancing fees ---
   const sn = base();
   sn.trades.push({ id: 'more', type: 'buy', symbol: 'BTC', qty: 0.01, total: 600, currency: 'EUR', date: '2026-01-03', accountId: 'cold', fee: 0, feeCurrency: 'EUR' });
