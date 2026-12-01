@@ -466,6 +466,27 @@ function lnLinesChanged() {
 
 function lnSats(msat) { return fmtSats(exactNumOrStr(msat, LIGHTNING_DECIMALS)); }
 
+// "1,001,500 sats leave on-chain, 1,000,000 sats arrive in Lightning.
+// Spending 600,000 sats · Savings 401,500 sats": totals worked out, each
+// account's part with the fee it pays.
+function lnLinesSummary(containerId, fee) {
+  var rows = lnRows(containerId);
+  var amt = 0n;
+  var parts = [];
+  var st = peekState();
+  var single = rows.length === 1;
+  rows.forEach(function (r, i) {
+    var a = lnSatsMsat(lnRowVal(r, 'ln-line-amt'), true) || 0n;
+    var f = single ? fee : (lnSatsMsat(lnRowVal(r, 'ln-line-fee'), true) || 0n);
+    amt += a;
+    var acc = accountById(st, lnRowVal(r, 'ln-line-acc'));
+    if (a > 0n || f > 0n) parts.push((acc ? acc.name : '?') + ' ' + lnSats(a + f));
+  });
+  var txt = lnSats(amt + fee) + ' leave on-chain, ' + lnSats(amt) + ' arrive in Lightning.';
+  if (rows.length > 1 && parts.length) txt += ' Leaving: ' + parts.join(' · ') + '.';
+  return txt;
+}
+
 function lnPreview() {
   var out = document.getElementById('ln-preview');
   if (!out) return;
@@ -483,10 +504,13 @@ function lnPreview() {
       } else uiSetVal('ln-cl-cost', '');
     } else if (lnFillCheck && (lnFormAction === 'open' || (lnFormAction === 'splice' && uiVal('ln-dir', 'in') === 'in'))) {
       var fc = lnFillCheck;
-      var feeTxt = lnSatsMsat(lnVal(lnFormAction === 'open' ? 'ln-chainfee' : 'ln-sp-fee'), true) || 0n;
-      if (fc.missing === 0n) txt = 'Matches the transaction: ' + lnSats(fc.total) + (feeTxt ? ' + ' + lnSats(feeTxt) + ' fee' : '') + '.';
-      else if (fc.missing > 0n) txt = lnSats(fc.missing) + ' still need an account — no other account holds enough. Add one or change the amounts.';
-      else txt = 'The accounts add up to ' + lnSats(-fc.missing) + ' more than the amount.';
+      var isOpenF = lnFormAction === 'open';
+      var feeAll = lnSatsMsat(lnVal(isOpenF ? 'ln-chainfee' : 'ln-sp-fee'), true) || 0n;
+      var sum = lnLinesSummary(isOpenF ? 'ln-lines' : 'ln-sp-lines', feeAll);
+      var head = fc.missing === 0n ? 'Matches the transaction. '
+        : fc.missing > 0n ? lnSats(fc.missing) + ' still need an account — add one or change the amounts. '
+          : 'The accounts add up to ' + lnSats(-fc.missing) + ' more than the amount. ';
+      txt = head + sum;
     } else if (lnFormAction === 'open' && uiVal('ln-funder', 'self') !== 'peer') {
       var rows = lnReadFundingLines('ln-lines');
       if (rows.length === 1) {
@@ -978,7 +1002,7 @@ function lnSmallButton(text, label, fn, cls) {
 function lightningSectionActions(st, acc, actions) {
   if (!lightningChannelEligible(acc)) return;
   actions.appendChild(lnSmallButton('+ Channel', 'Open a Lightning channel from ' + acc.name, function () { openChannelForm(acc.id, { action: 'open' }); }));
-  var hasChannels = lightningWalletsOf(st, acc.id).some(function (w) { return lightningWalletChannels(st, w).length > 0; });
+  var hasChannels = lightningWalletsOf(st, acc.id).some(function (w) { return !lightningWalletIsQuiet(st, w.id) && lightningWalletChannels(st, w).length > 0; });
   if (hasChannels) actions.appendChild(lnSmallButton('+ Routing', 'Record routing income or rebalancing fees for ' + acc.name, function () { openChannelForm(acc.id, { action: 'node' }); }));
   actions.appendChild(lnSmallButton('+ Wallet', 'Add a custodial Lightning wallet to ' + acc.name, function () { addLightningWallet(acc.id); }));
 }

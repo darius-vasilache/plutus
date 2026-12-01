@@ -98,3 +98,4 @@
 .ln-period-inputs > input { flex: 1 1 0; min-width: 0; }
 .ln-node-head { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; overflow-wrap: anywhere; }
 .ln-share { margin: 0.1rem 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+.ln-backing { margin: 0.2rem 0; color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }

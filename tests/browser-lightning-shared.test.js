@@ -81,7 +81,8 @@ const TX = 'ab'.repeat(32), TX2 = 'cd'.repeat(32), TX3 = 'ef'.repeat(32);
   await page.fill('#ln-total', '1300000');
   const filled = () => page.$$eval('#ln-lines .ln-line', rs => rs.map(r => [r.querySelector('.ln-line-acc').value, r.querySelector('.ln-line-amt').value, r.querySelector('.ln-line-fee').value]));
   assert.deepEqual(await filled(), [['spend', '698500', '1500'], ['save', '500000', ''], ['kids', '101500', '']]);
-  assert.match(await page.textContent('#ln-preview'), /Matches the transaction: 1,300,000 sats \+ 1,500 sats fee/);
+  assert.equal(await page.textContent('#ln-preview'), 'Matches the transaction. 1,301,500 sats leave on-chain, 1,300,000 sats arrive in Lightning. Leaving: Spending 700,000 sats · Savings 500,000 sats · Kids 101,500 sats.',
+    'the check line works the totals out');
   assert.match(await page.$eval('#ln-fee-mode', e => e.options[0].textContent), /^Spending \(the account you are on\)/);
   // A typed amount stays; the lines after it take the rest.
   await page.fill(row('ln-lines', 1) + '.ln-line-amt', '600000');
@@ -153,6 +154,19 @@ const TX = 'ab'.repeat(32), TX2 = 'cd'.repeat(32), TX3 = 'ef'.repeat(32);
   st = await stored();
   const WK = st.accounts.find(a => a.lightning && a.lightning.parentId === 'kids');
   assert.ok(WK, 'the kids part lands in a wallet of their own');
+  // Kids only backs the channel: one line, no wallet card, no home chip.
+  await go('/account/kids');
+  await page.waitForSelector('[data-ln-backing="' + WK.id + '"]');
+  assert.equal(await page.textContent('[data-ln-backing="' + WK.id + '"]'), '100,000 sats backing Spending’s channel with ACINQ.');
+  assert.equal(await page.$$eval('[data-ln-wallet]', els => els.length), 0, 'no wallet card for a quiet share');
+  assert.match(await page.textContent('[data-ln-split]'), /Lightning.*100,000 sats/, 'its sats still count for Kids');
+  assert.equal(await page.$$eval('button[aria-label^="Record routing income"]', b => b.length), 0);
+  await go('/');
+  assert.doesNotMatch(await page.textContent('#accounts .account-card[data-account="kids"]'), /Lightning ·/);
+  assert.match(await page.textContent('#accounts .account-card[data-account="save"]'), /Lightning · 1/, 'Savings spent from its share: its wallet shows');
+  await go('/account/' + WS.id);
+  await page.waitForSelector('[data-ln-share="' + WS.id + '"]');
+  assert.match(await page.textContent('[data-ln-share="' + WS.id + '"]'), /share 600,000 sats · with Savings 400,000 sats · backed by Kids 100,000 sats/);
   assert.equal(await balSats(WK.id), '100000');
 
   // --- Close: split by share, each part back to its own account ---
@@ -164,7 +178,8 @@ const TX = 'ab'.repeat(32), TX2 = 'cd'.repeat(32), TX3 = 'ef'.repeat(32);
   await page.fill('#ln-cl-arrives', '1098000');
   await setv('ln-date', '01/04/2026');
   const split = await page.$$eval('#ln-cl-lines .ln-line', rs => rs.map(r => [r.getAttribute('data-wallet'), r.querySelector('.ln-line-leaves').value, r.querySelector('.ln-line-arrives').value, r.querySelector('.ln-line-dest').value]));
-  assert.deepEqual(split, [[WS.id, '600000', '599455', 'spend'], [WV.id, '399000', '398636', 'save'], [WK.id, '100000', '99909', 'kids']]);
+  assert.deepEqual(split, [[WS.id, '600000', '599400', 'spend'], [WV.id, '399000', '398600', 'save'], [WK.id, '100000', '100000', 'kids']],
+    'Kids only backs the channel: it gets back what it put in, the shares in use carry the cost');
   await save();
   assert.equal(await formError(), '');
   st = await stored();
@@ -175,10 +190,10 @@ const TX = 'ab'.repeat(32), TX2 = 'cd'.repeat(32), TX3 = 'ef'.repeat(32);
   await go('/account/' + WV.id);
   await page.click('[data-edit="' + closeRec.id + '"]');
   assert.match(await page.textContent('#trade-dialog-title'), /Edit channel close/);
-  assert.equal(await page.inputValue('[data-wallet="' + WV.id + '"] .ln-line-arrives'), '398636');
+  assert.equal(await page.inputValue('[data-wallet="' + WV.id + '"] .ln-line-arrives'), '398600');
   await page.fill('[data-wallet="' + WV.id + '"] .ln-line-arrives', '398000');
   await page.dispatchEvent('[data-wallet="' + WV.id + '"] .ln-line-arrives', 'input');
-  assert.equal(await page.inputValue('#ln-cl-arrives'), '1097364', 'the total follows the edited rows');
+  assert.equal(await page.inputValue('#ln-cl-arrives'), '1097400', 'the total follows the edited rows');
   await save();
   assert.equal(await formError(), '');
 
