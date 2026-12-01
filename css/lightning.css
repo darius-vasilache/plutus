@@ -52,20 +52,21 @@
 .ln-edit-actions { display: flex; justify-content: flex-start; margin-top: 0.35rem; }
 .ln-action-toggle {
   position: relative; isolation: isolate;
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   padding: 3px; margin: 0.35rem 0 0.25rem;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
 }
 .ln-action-toggle::before {
   content: ""; position: absolute; z-index: -1; top: 3px; bottom: 3px; left: 3px;
-  width: calc((100% - 6px) / 3); border-radius: 999px;
+  width: calc((100% - 6px) / 4); border-radius: 999px;
   background: var(--surface-4); box-shadow: inset 0 0 0 1px var(--border-strong);
   transition: transform 0.3s var(--ease);
 }
 .ln-action-toggle:has(button:nth-child(2)[aria-checked="true"])::before { transform: translateX(100%); }
 .ln-action-toggle:has(button:nth-child(3)[aria-checked="true"])::before { transform: translateX(200%); }
+.ln-action-toggle:has(button:nth-child(4)[aria-checked="true"])::before { transform: translateX(300%); }
 .ln-action-toggle button {
-  min-height: 2.1rem; padding: 0.3rem 0.8rem; border: none; border-radius: 999px;
+  min-height: 2.1rem; padding: 0.3rem 0.4rem; border: none; border-radius: 999px; min-width: 0;
   background: transparent; color: var(--muted); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.02em;
 }
 .ln-action-toggle button:hover { background: transparent; color: var(--text); }
@@ -75,3 +76,25 @@
 @media (prefers-reduced-motion: reduce) { .ln-action-toggle::before { transition: none; } }
 .ln-panel .ln-field + .ln-field, .ln-panel [data-ln-for] + .ln-field, .ln-panel .ln-field + [data-ln-for] { margin-top: 0.3rem; }
 .ln-panel [data-ln-for], .ln-panel [data-ln-ids] { display: grid; gap: 0.5rem; }
+
+/* Line editors: one row per account / wallet taking part in a channel
+   event (js/ui/lightning-lines.js). */
+.ln-lines { display: grid; gap: 0.45rem; min-width: 0; }
+.ln-line {
+  display: grid; gap: 0.35rem; min-width: 0;
+  padding: 0.5rem; border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+}
+.ln-line-main, .ln-line-sub, .ln-line-fees { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.ln-line-main > select, .ln-line-sub > select { flex: 1 1 0; min-width: 0; }
+.ln-line-main > input { flex: 0 1 9rem; min-width: 0; }
+.ln-line-sub > input, .ln-line-fees > input { flex: 1 1 0; min-width: 0; }
+.ln-line-into { flex: 0 0 auto; color: var(--muted); font-size: 0.8rem; }
+.ln-line-name-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 0.88rem; }
+.ln-line-del { flex: 0 0 auto; min-width: 2rem; padding: 0.2rem 0.5rem; }
+.ln-line input[readonly] { color: var(--muted); }
+.ln-lines-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.ln-split-btn { margin-left: auto; }
+.ln-period-inputs { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.ln-period-inputs > input { flex: 1 1 0; min-width: 0; }
+.ln-node-head { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; overflow-wrap: anywhere; }
+.ln-share { margin: 0.1rem 0; font-size: 0.85rem; overflow-wrap: anywhere; }

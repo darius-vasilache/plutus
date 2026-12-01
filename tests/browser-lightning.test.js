@@ -72,7 +72,7 @@ const TX = 'ab'.repeat(32);
   await page.selectOption('#t-side', 'channel');
   assert.equal(await page.$eval('#t-channel', el => el.hidden), false);
   assert.equal(await page.$eval('#t-qty-row', el => getComputedStyle(el).display), 'none', 'the regular fields give way to the channel panel');
-  await page.fill('#ln-amount', '1000000');
+  await page.fill('#ln-lines .ln-line-amt', '1000000');
   await page.fill('#ln-chainfee', '1500');
   await page.fill('#ln-peer', 'ACINQ');
   await page.fill('#ln-txid', TX);
@@ -92,7 +92,7 @@ const TX = 'ab'.repeat(32);
 
   // --- The same channel id twice is refused ---
   await page.click('button[aria-label="Open a Lightning channel from Hot wallet"]');
-  await page.fill('#ln-amount', '1000');
+  await page.fill('#ln-lines .ln-line-amt', '1000');
   await page.fill('#ln-txid', TX);
   await page.fill('#ln-vout', '1');
   await save();
@@ -165,14 +165,14 @@ const TX = 'ab'.repeat(32);
   assert.match(await formError(), /Not enough in Lightning/);
   await page.evaluate(() => closeDialog('trade-dialog'));
 
-  // --- Splice in from cold storage (card button) ---
+  // --- Splice in from the same account (card button) ---
   st = await stored();
   st.trades.push({ id: 'c1', type: 'buy', accountId: 'cold', symbol: 'BTC', qty: 0.1, total: 6000, currency: 'EUR', date: '2026-01-06', fee: 0, feeCurrency: 'EUR', fxLock: lock });
   await page.evaluate((s) => localStorage.setItem('inoculens.v2', JSON.stringify(s)), st);
   await go('/account/' + W);
   await page.click('button[aria-label="Splice ACINQ"]');
-  await page.selectOption('#ln-sp-account', 'cold');
-  await page.fill('#ln-sp-amount', '250000');
+  assert.equal(await page.inputValue('#ln-sp-lines .ln-line-acc'), 'btc', 'the splice starts on the wallet’s own account');
+  await page.fill('#ln-sp-lines .ln-line-amt', '250000');
   await page.fill('#ln-sp-fee', '400');
   await setv('ln-date', '01/03/2026');
   await save();

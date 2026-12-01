@@ -258,7 +258,7 @@ function syncTradeTypeUIBase() {
     // Back to a non-cash account: restore the full type list (plus the
     // Lightning channel record on on-chain BTC accounts).
     var full = ['buy', 'sell', 'transfer', 'income', 'expense', 'swap'].concat(lnTypeOk ? ['channel'] : []);
-    var fullLabels = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', swap: 'Swap (coin → coin)', channel: 'Lightning channel (open / splice / close)' };
+    var fullLabels = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', swap: 'Swap (coin → coin)', channel: 'Lightning channel / routing' };
     var curF = sideEl.value;
     sideEl.innerHTML = '';
     full.forEach(function (v) {
@@ -595,6 +595,8 @@ function openEditTrade(tradeId) {
   if (!tr) return;
   // A Lightning channel record is edited as its channel event.
   if (tr.channel && openChannelEditForRecord(tr)) return;
+  // A routing / rebalancing share is edited as its whole node entry.
+  if (tr.lnGroup && openNodeEditForRecord(tr)) return;
   try { syncChannelMode(false); lnFormEdit = null; var sideUnlock = document.getElementById('t-side'); if (sideUnlock) sideUnlock.disabled = false; } catch (eCh) { /* ignore */ }
   var accounts = Array.isArray(st.accounts) ? st.accounts : [];
   if (!accounts.length) return;

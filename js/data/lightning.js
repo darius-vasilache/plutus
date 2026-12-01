@@ -12,7 +12,7 @@
 // One wallet holds any number of channels; payments never belong to a
 // channel (multi-path payments, rebalancing and splicing make that
 // unknowable). A channel entry keeps identity and lifecycle only:
-//   { id, funder: 'self'|'peer'|'dual', openedAt, peer?, fundingTxid?,
+//   { id, funder: 'self'|'peer'|'dual', openedAt, peer?, node?, fundingTxid?,
 //     fundingVout?, scid?, peerAmount?, note?,
 //     splices?: [{ id, at, direction: 'in'|'out', fundingTxid?, fundingVout?, scid? }],
 //     close?: { at, kind: 'coop'|'force', by: 'self'|'peer', availableAt?, txid? } }
@@ -23,9 +23,25 @@
 // ones, and every id it ever had stays taken.
 // A custodial / channel-less wallet (`custodial: true`) is created without a
 // channel and funded with plain transfers; it never closes on its own.
+//
+// Shared channels: Plutus accounts are bookkeeping, not physical wallets, so
+// one physical channel can be funded by several accounts. The channel entry
+// lives in one wallet (its host); every other wallet that owns a share takes
+// part through the records linked to the channel (`record.channel.walletId`
+// names the wallet the record moves). Each funding account's share lands in
+// that account's own wallet, so its cost basis, P&L and spendable balance
+// stay with it. `node` is an optional free-text label naming the physical
+// node a channel runs on (defaults and grouping only).
+//
+// Routing income and rebalancing fees earned / paid by a node are ordinary
+// income / expense records in the wallets that own it, tied together by
+// `record.lnGroup = { id, kind: 'routing'|'rebalance', node, from?, to? }`.
 
 var LN_PEER_MAX = 120;
 var LN_NOTE_MAX = 280;
+var LN_NODE_MAX = 80;
+var LN_MAX_LINES = 20;
+var LN_GROUP_KINDS = ['routing', 'rebalance'];
 var LN_MAX_CHANNELS = 500;
 var LN_MAX_SPLICES = 200;
 var LN_FUNDERS = ['self', 'peer', 'dual'];
@@ -90,7 +106,7 @@ function isValidLightningChannel(ch) {
   if (typeof ch.id !== 'string' || ch.id.trim() === '' || ch.id.length > 128) return false;
   if (LN_FUNDERS.indexOf(ch.funder) === -1) return false;
   if (!isValidDateStr(ch.openedAt)) return false;
-  if (!lnOptText(ch.peer, LN_PEER_MAX) || !lnOptText(ch.note, LN_NOTE_MAX)) return false;
+  if (!lnOptText(ch.peer, LN_PEER_MAX) || !lnOptText(ch.note, LN_NOTE_MAX) || !lnOptText(ch.node, LN_NODE_MAX)) return false;
   if (!lnIdsValid(ch)) return false;
   // Every channel is identifiable: a funding txid or a short channel id.
   if (!lnPresent(ch.fundingTxid) && !lnPresent(ch.scid)) return false;
@@ -204,6 +220,7 @@ function normalizeLightningIds(o, out) {
 function normalizeLightningChannel(ch) {
   var out = { id: ch.id, funder: ch.funder, openedAt: ch.openedAt };
   if (lnPresent(ch.peer)) out.peer = String(ch.peer).trim();
+  if (lnPresent(ch.node)) out.node = String(ch.node).trim();
   normalizeLightningIds(ch, out);
   if (lnPresent(ch.peerAmount) && Number(ch.peerAmount) > 0) out.peerAmount = ch.peerAmount;
   if (lnPresent(ch.note)) out.note = String(ch.note).trim();
@@ -239,6 +256,22 @@ function isValidChannelLink(c) {
   var needsSplice = c.action === 'splice-in' || c.action === 'splice-out';
   if (needsSplice !== lnPresent(c.spliceId)) return false;
   if (lnPresent(c.spliceId) && (typeof c.spliceId !== 'string' || c.spliceId.length > 128)) return false;
+  return true;
+}
+
+// A record's node-group tag (routing income / rebalancing fee shares):
+// { id, kind, node, from?, to? }. Routing shares are income, rebalancing
+// shares expenses; `node` may be empty (channels without a node label).
+function isValidLnGroup(g, type) {
+  if (g === undefined || g === null) return true;
+  if (typeof g !== 'object' || Array.isArray(g)) return false;
+  if (typeof g.id !== 'string' || g.id.trim() === '' || g.id.length > 128) return false;
+  if (LN_GROUP_KINDS.indexOf(g.kind) === -1) return false;
+  if (type !== undefined && type !== (g.kind === 'routing' ? 'income' : 'expense')) return false;
+  if (g.node !== undefined && g.node !== null && (typeof g.node !== 'string' || g.node.trim().length > LN_NODE_MAX)) return false;
+  if (lnPresent(g.from) && !isValidDateStr(g.from)) return false;
+  if (lnPresent(g.to) && !isValidDateStr(g.to)) return false;
+  if (lnPresent(g.from) && lnPresent(g.to) && g.from > g.to) return false;
   return true;
 }
 
@@ -318,40 +351,111 @@ function lightningChannelRecords(trades, channelId) {
   return (trades || []).filter(function (t) { return t && t.channel && t.channel.channelId === channelId; });
 }
 
+// Channels a wallet takes part in: its own (hosted) channels plus the
+// channels hosted elsewhere that hold a share of it (records linked to them
+// move this wallet). [{ host, channel, since }] — `since` is the first day
+// the wallet takes part (the open for a host, its first linked record for
+// a member).
+function lightningWalletChannels(st, wallet) {
+  if (!isLightningAccount(wallet)) return [];
+  var out = lightningChannels(wallet).map(function (ch) { return { host: wallet, channel: ch, since: ch.openedAt }; });
+  if (!st) return out;
+  var own = dict();
+  out.forEach(function (e) { own[e.channel.id] = true; });
+  var since = dict();
+  var order = [];
+  (st.trades || []).forEach(function (t) {
+    if (!t || !t.channel || t.channel.walletId !== wallet.id || own[t.channel.channelId]) return;
+    var id = t.channel.channelId;
+    if (since[id] === undefined) { since[id] = t.date; order.push(id); } else if (t.date < since[id]) since[id] = t.date;
+  });
+  if (!order.length) return out;
+  var hosts = lightningChannelIndex(st);
+  order.forEach(function (id) {
+    var e = hosts[id];
+    if (e) out.push({ host: e.wallet, channel: e.channel, since: since[id] });
+  });
+  return out;
+}
+
+// channelId -> { wallet (host), channel } for every channel.
+function lightningChannelIndex(st) {
+  var idx = dict();
+  lightningAllChannels(st).forEach(function (e) { idx[e.channel.id] = e; });
+  return idx;
+}
+
+// Wallets owning a share of a channel: its host first, then every other
+// wallet a record of the channel moves (first appearance order).
+function lightningChannelWalletIds(st, hostId, channelId) {
+  var out = hostId ? [hostId] : [];
+  var seen = dict();
+  if (hostId) seen[hostId] = true;
+  (st && st.trades || []).forEach(function (t) {
+    if (!t || !t.channel || t.channel.channelId !== channelId) return;
+    var w = t.channel.walletId;
+    if (seen[w]) return;
+    if (!isLightningAccount(accountById(st, w))) return;
+    seen[w] = true;
+    out.push(w);
+  });
+  return out;
+}
+
 // Wallet status: 'archived', 'closed' (channel wallet whose channels are all
-// closed), or 'active'. Custodial wallets never close on their own.
-function lightningWalletStatus(wallet, asOf) {
+// closed), or 'active'. Custodial wallets never close on their own. With
+// `st`, channels shared with other wallets count too.
+function lightningWalletStatus(wallet, asOf, st) {
   if (!isLightningAccount(wallet)) return null;
   if (lnPresent(wallet.lightning.archivedAt)) return 'archived';
   if (wallet.lightning.custodial) return 'active';
-  var chs = lightningChannels(wallet);
+  var chs = lightningWalletChannels(st, wallet);
   if (!chs.length) return 'active';
-  for (var i = 0; i < chs.length; i++) if (lightningChannelStatus(chs[i], asOf) !== 'closed') return 'active';
+  for (var i = 0; i < chs.length; i++) if (lightningChannelStatus(chs[i].channel, asOf) !== 'closed') return 'active';
   return 'closed';
 }
 
 // The last day records may be dated in a wallet (closed/archived wallets
 // accept nothing after it), or null when it is open.
-function lightningWalletEndDate(wallet) {
+function lightningWalletEndDate(wallet, st) {
   if (!isLightningAccount(wallet)) return null;
   if (lnPresent(wallet.lightning.archivedAt)) return wallet.lightning.archivedAt;
   if (wallet.lightning.custodial) return null;
-  var chs = lightningChannels(wallet);
+  var chs = lightningWalletChannels(st, wallet);
   if (!chs.length) return null;
   var end = null;
   for (var i = 0; i < chs.length; i++) {
-    if (!chs[i].close) return null;
-    if (end === null || chs[i].close.at > end) end = chs[i].close.at;
+    var c = chs[i].channel;
+    if (!c.close) return null;
+    if (end === null || c.close.at > end) end = c.close.at;
   }
   return end;
 }
 
-// The first day records may be dated in a wallet: its earliest channel
-// open, or null (custodial wallets and wallets without channels).
-function lightningWalletStartDate(wallet) {
+// The first day records may be dated in a wallet: when it first took part
+// in a channel, or null (custodial wallets and wallets without channels).
+function lightningWalletStartDate(wallet, st) {
+  if (wallet && wallet.lightning && wallet.lightning.custodial) return null;
   var start = null;
-  lightningChannels(wallet).forEach(function (ch) { if (start === null || ch.openedAt < start) start = ch.openedAt; });
-  return wallet && wallet.lightning && wallet.lightning.custodial ? null : start;
+  lightningWalletChannels(st, wallet).forEach(function (e) { if (start === null || e.since < start) start = e.since; });
+  return start;
+}
+
+// Distinct node labels of all channels ('' = channels without a label),
+// most used first.
+function lightningNodes(st) {
+  var count = dict();
+  var order = [];
+  lightningAllChannels(st).forEach(function (e) {
+    var n = lnPresent(e.channel.node) ? String(e.channel.node).trim() : '';
+    if (count[n] === undefined) { count[n] = 0; order.push(n); }
+    count[n]++;
+  });
+  return order.sort(function (a, b) { return count[b] - count[a]; });
+}
+
+function lightningNodeOf(ch) {
+  return ch && lnPresent(ch.node) ? String(ch.node).trim() : '';
 }
 
 // Accounts whose figures fold into `acc` in its own view and its home card:
