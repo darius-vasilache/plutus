@@ -91,6 +91,29 @@ function lnIncome(st, accountId, msat, date, note, link) {
   return r;
 }
 
+// Splits `total` (msat BigInt) in proportion to `weights` (BigInts >= 0),
+// in steps of `unit` msat (1000n: whole sats, for on-chain amounts; 1n:
+// msat, for Lightning amounts). Each part is rounded down to the unit and
+// whatever is left goes to the largest weight (the first of equal ones), so
+// the parts always add up to the total exactly. All-zero weights split
+// evenly. A total that is not a multiple of the unit leaves its sub-unit
+// part with the largest weight too.
+function lightningSplit(total, weights, unit) {
+  var n = (weights || []).length;
+  if (!n) return [];
+  var u = unit && unit > 0n ? unit : 1n;
+  var tot = total > 0n ? total : 0n;
+  var w = weights.map(function (x) { return (typeof x === 'bigint' && x > 0n) ? x : 0n; });
+  var sum = w.reduce(function (a, b) { return a + b; }, 0n);
+  if (sum === 0n) { w = w.map(function () { return 1n; }); sum = BigInt(n); }
+  var big = 0;
+  for (var i = 1; i < n; i++) if (w[i] > w[big]) big = i;
+  var parts = w.map(function (x) { return ((tot * x / sum) / u) * u; });
+  var used = parts.reduce(function (a, b) { return a + b; }, 0n);
+  parts[big] += tot - used;
+  return parts;
+}
+
 // Exact BTC deltas of one record per account (msat BigInt), without the
 // engines' clamping: every source is seeded with a huge balance first, so
 // the walk shows what the record itself moves.

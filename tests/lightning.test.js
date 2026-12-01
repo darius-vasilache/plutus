@@ -235,6 +235,24 @@ assert.equal(C.isValidImportTrade(Object.assign({}, rout, { channel: { walletId:
   assert.deepEqual(J(C.lightningNodes(sst)).sort(), ['', 'Home']);
 }
 
+// Splits: proportional, rounded down to the unit, the rest to the largest.
+assert.deepEqual(J(C.lightningSplit(1500000n, [600n, 400n], 1000n).map(String)), ['900000', '600000'], '1500 sats fee, 60/40');
+assert.deepEqual(J(C.lightningSplit(1001000n, [1n, 1n], 1000n).map(String)), ['501000', '500000'], 'the odd sat goes to the first of equal shares');
+assert.deepEqual(J(C.lightningSplit(1234000n, [1100n, 400n], 1000n).map(String)), ['905000', '329000'], 'routing example: 1,234 sats over 1.1M / 400k');
+assert.deepEqual(J(C.lightningSplit(1000n, [1n, 1n, 1n], 1n).map(String)), ['334', '333', '333'], 'msat split');
+assert.deepEqual(J(C.lightningSplit(1000n, [0n, 5n], 1000n).map(String)), ['0', '1000']);
+assert.deepEqual(J(C.lightningSplit(3000n, [0n, 0n, 0n], 1000n).map(String)), ['1000', '1000', '1000'], 'no weights: even');
+assert.deepEqual(J(C.lightningSplit(1500n, [1n, 3n], 1000n).map(String)), ['0', '1500'], 'a sub-unit rest stays with the largest');
+assert.deepEqual(J(C.lightningSplit(0n, [1n, 3n], 1000n).map(String)), ['0', '0']);
+assert.deepEqual(J(C.lightningSplit(5n, [], 1n)), []);
+for (let k = 0; k < 200; k++) {
+  const ws = Array.from({ length: 1 + (k % 5) }, (_, i) => BigInt((k * 7919 + i * 104729) % 1000003));
+  const tot = BigInt(k * 1000 * 37 + 1000);
+  const parts = C.lightningSplit(tot, ws, 1000n);
+  assert.equal(parts.reduce((a, b) => a + b, 0n), tot, 'parts always add up');
+  assert.ok(parts.every(p => p >= 0n && p % 1000n === 0n), 'whole sats, never negative');
+}
+
 // --- Channel bookkeeping ---
 function freshState() {
   return {
