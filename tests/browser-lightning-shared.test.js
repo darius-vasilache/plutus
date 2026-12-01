@@ -81,7 +81,8 @@ const TX = 'ab'.repeat(32), TX2 = 'cd'.repeat(32), TX3 = 'ef'.repeat(32);
   await page.fill('#ln-total', '1300000');
   const filled = () => page.$$eval('#ln-lines .ln-line', rs => rs.map(r => [r.querySelector('.ln-line-acc').value, r.querySelector('.ln-line-amt').value, r.querySelector('.ln-line-fee').value]));
   assert.deepEqual(await filled(), [['spend', '698500', '1500'], ['save', '500000', ''], ['kids', '101500', '']]);
-  assert.match(await page.textContent('#ln-preview'), /Matches the transaction: 1,300,000 sats \+ 1,500 sats fee/);
+  assert.equal(await page.textContent('#ln-preview'), 'Matches the transaction. 1,301,500 sats leave on-chain, 1,300,000 sats arrive in Lightning. Leaving: Spending 700,000 sats · Savings 500,000 sats · Kids 101,500 sats.',
+    'the check line works the totals out');
   assert.match(await page.$eval('#ln-fee-mode', e => e.options[0].textContent), /^Spending \(the account you are on\)/);
   // A typed amount stays; the lines after it take the rest.
   await page.fill(row('ln-lines', 1) + '.ln-line-amt', '600000');
