@@ -405,16 +405,10 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
         var url = 'https://api.coingecko.com/api/v3/coins/' + encodeURIComponent(SYMBOL_MAP[sym]) +
           '/market_chart/range?vs_currency=' + encodeURIComponent(vs.toLowerCase()) +
           '&from=' + chunk.start + '&to=' + chunk.end;
-        // Try the browser's direct route first, then two independent CORS
-        // relays. VPN exit nodes and regional IP ranges are sometimes
-        // throttled or blocked by CoinGecko even when the API is healthy.
-        // These relays are already allowed by the site's connect-src policy.
-        var urls = [
-          url,
-          'https://api.allorigins.win/raw?url=' + encodeURIComponent(url),
-          'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(url)
-        ];
-        return fetchFirstJson(urls, window.fetch.bind(window)).then(function (data) {
+        // Direct only. A public CORS relay would learn which coins are held
+        // and for how long; when CoinGecko blocks a VPN exit, Coinbase and
+        // the public archive (next providers) still cover the chart.
+        return fetchFirstJson([url], histNetFetch).then(function (data) {
           var prices = data && Array.isArray(data.prices) ? data.prices : [];
           var points = prices.filter(function (row) {
             return Array.isArray(row) && isFinite(Number(row[0])) && isFinite(Number(row[1])) && Number(row[1]) > 0;
@@ -439,7 +433,7 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
         var url = 'https://api.exchange.coinbase.com/products/' + encodeURIComponent(sym + '-' + fiat) +
           '/candles?start=' + encodeURIComponent(new Date(chunk.start * 1000).toISOString()) +
           '&end=' + encodeURIComponent(new Date(chunk.end * 1000).toISOString()) + '&granularity=86400';
-        return fetchWithTimeout(window.fetch.bind(window), url).then(function (response) {
+        return fetchWithTimeout(histNetFetch, url).then(function (response) {
           if (!response.ok) throw new Error('market data HTTP ' + response.status);
           return response.json();
         }).then(function (rows) {
@@ -455,30 +449,6 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
       }).then(function (series) {
         if (!series.points.length) throw new Error('market provider returned no prices');
         return series;
-      });
-    }
-    function fetchYahooCryptoSeries(symbolCurrency) {
-      var yahooCrypto = sym + '-' + symbolCurrency;
-      var interval = end - start <= 7 * 86400000 ? '60m' : '1d';
-      var chunks = interval === '60m' ? [{ start: queryStart, end: queryEnd }] : makeChunks(queryStart, queryEnd, 180);
-      return fetchChunks(chunks, 'Yahoo Finance (' + symbolCurrency + ')', function (chunk) {
-        var query = 'period1=' + chunk.start + '&period2=' + chunk.end + '&interval=' + interval;
-        return fetchFirstJson(yahooProxyUrls(yahooCrypto, query), window.fetch.bind(window)).then(function (data) {
-        var result = data && data.chart && data.chart.result && data.chart.result[0];
-        if (!result) throw new Error('Yahoo Finance has no history for ' + yahooCrypto);
-        var timestamps = result.timestamp || [];
-        var quotes = result.indicators && result.indicators.quote && result.indicators.quote[0];
-        var closes = quotes && quotes.close ? quotes.close : [];
-        var resultCurrency = String((result.meta && result.meta.currency) || symbolCurrency).toUpperCase();
-        var points = [];
-        for (var i = 0; i < timestamps.length; i++) {
-          var price = Number(closes[i]);
-          if (isFinite(price) && price > 0) {
-            points.push({ at: Number(timestamps[i]) * 1000, price: price, currency: resultCurrency });
-          }
-        }
-        return { currency: resultCurrency, points: points };
-        });
       });
     }
     function mergeSeries(first, second) {
@@ -524,7 +494,6 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
       // official (ECB-first) fixing of its day, never at a data provider's
       // own exchange rate.
       var coinGeckoCurrencies = ['USD'];
-      var yahooCurrencies = ['USD'];
       var providers = [];
       var preferStaticArchive = end - start > 7 * 86400000;
       // Long-range charts use Plutus' independently collected archive first.
@@ -537,9 +506,6 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
       }
       coinGeckoCurrencies.forEach(function (code) {
         providers.push(function () { return fetchCoinGeckoSeries(code); });
-      });
-      yahooCurrencies.forEach(function (code) {
-        providers.push(function () { return fetchYahooCryptoSeries(code); });
       });
       if (COINBASE_SYMBOLS.indexOf(sym) !== -1) providers.push(fetchCoinbaseSeries);
       if (!preferStaticArchive) {
@@ -577,7 +543,7 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
     var stockChunks = interval === '60m' ? [{ start: queryStart, end: queryEnd }] : makeChunks(queryStart, queryEnd, 180);
     request = fetchChunks(stockChunks, 'Yahoo Finance', function (chunk) {
       var query = 'period1=' + chunk.start + '&period2=' + chunk.end + '&interval=' + interval;
-      return fetchFirstJson(yahooProxyUrls(yahoo, query), window.fetch.bind(window)).then(function (data) {
+      return fetchFirstJson(yahooProxyUrls(yahoo, query), histNetFetch).then(function (data) {
         var result = data && data.chart && data.chart.result && data.chart.result[0];
         if (!result) throw new Error('stock provider returned no prices');
         var stockUnit = normalizeQuoteUnit((result.meta && result.meta.currency) || 'USD', 1);
@@ -602,7 +568,7 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
     var toDay = endDay.replace(/-/g, '');
     var stooqUrl = 'https://stooq.com/q/d/l/?s=' + encodeURIComponent(stooq) +
       '&d1=' + fromDay + '&d2=' + toDay + '&i=d';
-    request = window.fetch(stooqUrl).then(function (response) {
+    request = histNetFetch(stooqUrl).then(function (response) {
       if (!response.ok) throw new Error('commodity provider HTTP ' + response.status);
       return response.text();
     }).then(function (csv) {
