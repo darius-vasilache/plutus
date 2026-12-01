@@ -61,6 +61,8 @@ function startPriceAutoRefresh() {
   priceAutoWired = true;
   window.addEventListener('online', function () {
     priceHealStep = 0;
+    // Hosts and quotes that failed while offline get a fresh chance.
+    try { histNetReset(); histFailKeys = {}; } catch (e) { /* ignore */ }
     try { refreshPrices(); } catch (e) { /* ignore */ }
   });
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {

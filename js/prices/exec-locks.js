@@ -160,14 +160,25 @@ function getHistoricalExec(symbol, dateStr, vs, kind) {
 
 // Fill the cache for every (symbol, date) the current paint needs. Never
 // rejects: unknown tickers resolve to null and keep the "—" placeholder.
-function ensureHistoricalExec(trades, main, kinds) {
+// Totals need the quote of every transfer (fees and external sends) and of
+// every expense paid in an asset (SPENT AMOUNT), across all records, so those
+// are always filled. The Exec. row of a buy or sell is display-only: those
+// are filled only when the caller passes opts.display, with just the records
+// on screen. Filling every buy and sell of a large ledger on every paint
+// was thousands of requests. Every key asked for is registered as needed,
+// so the cache keeps it (see histCacheTrim).
+function ensureHistoricalExec(trades, main, kinds, opts) {
   var m = String(main || priceDefaultVs()).toUpperCase();
+  var display = !!(opts && opts.display);
   function kindFor(sym) { return kindOfSymbol(kinds, sym); }
   var seen = {};
   var jobs = [];
   var idsByKey = {}; // quote key -> trade ids waiting on it (for failure tooltips)
   (trades || []).forEach(function (t) {
-    if (!t || (t.type !== 'buy' && t.type !== 'sell' && t.type !== 'transfer' && !isCryptoQtyExpense(t))) return;
+    if (!t) return;
+    var forTotals = t.type === 'transfer' || isCryptoQtyExpense(t);
+    var forDisplay = display && (t.type === 'buy' || t.type === 'sell');
+    if (!forTotals && !forDisplay) return;
     var sym = String((t && t.symbol) || '').toUpperCase();
     var day = (t && typeof t.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t.date)) ? t.date.slice(0, 10) : '';
     if (!sym || !isValidDateStr(day) || isFutureDateStr(day)) return;
@@ -181,6 +192,7 @@ function ensureHistoricalExec(trades, main, kinds) {
     if (t.id) { (idsByKey[key] = idsByKey[key] || []).push(t.id); }
     if (seen[key]) return;
     seen[key] = true;
+    histNoteNeeded(key);
     try { if (priceOverrideFor(sym, kd) !== null) return; } catch (e) { /* fall through */ }
     if (frozenExecOf(t)) return; // frozen quote on the trade: no network needed
     if (getHistCached(sym, day, m, kk)) return;

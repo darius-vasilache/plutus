@@ -47,6 +47,13 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   must share in-flight requests and back off after a failure (see
   `fxFillRate`, `histBlocked`); user actions such as saving a record may
   always hit the network.
+- Background market-history requests go through `histNetFetch`
+  (`js/prices/fetch-guard.js`): at most 4 in flight, a timeout on each, and
+  a host that fails 3 times in a row (network error, 429, 5xx) is paused
+  instead of hammered. Quotes the totals need (transfers, expenses paid in
+  an asset) are filled for every record; display-only quotes (the Exec. row
+  of buys and sells) only for the records on screen. The history cache
+  never evicts a quote the open ledger needs (`histNeeded`).
 - The startup intro animates only `transform` / `opacity` (compositor
   only) and closes when both the app is ready and the intro has finished
   (`js/boot/startup-loader.js`). Don't drive it with fixed timers or

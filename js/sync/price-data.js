@@ -43,7 +43,7 @@ function priceDataNormalizeRecords(input, strict) {
     return {};
   }
   var inputKeys = Object.keys(input);
-  if (strict && inputKeys.length > HISTCACHE_MAX) {
+  if (strict && inputKeys.length > HISTCACHE_HARD_MAX) {
     throw new Error('price data file is invalid: it contains too many records.');
   }
   var out = {};
@@ -228,9 +228,9 @@ function priceDataMergeRecords(first, second) {
     if (!old || Number(next.at || 0) >= Number(old.at || 0)) merged[key] = next;
   });
   var keys = Object.keys(merged);
-  if (keys.length > HISTCACHE_MAX) {
+  if (keys.length > HISTCACHE_HARD_MAX) {
     keys.sort(function (a, b) { return Number(merged[a].at || 0) - Number(merged[b].at || 0); });
-    keys.slice(0, keys.length - HISTCACHE_MAX).forEach(function (key) { delete merged[key]; });
+    keys.slice(0, keys.length - HISTCACHE_HARD_MAX).forEach(function (key) { delete merged[key]; });
   }
   return merged;
 }

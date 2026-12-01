@@ -96,7 +96,7 @@ function renderAccountDetail(st, id) {
       var historyRequests = historySymbols.map(function (symbol) {
         return { type: 'buy', symbol: symbol, date: dateFilter.to, qty: 1, accountId: id };
       });
-      ensureHistoricalExec(historyRequests, main, historyKinds).then(function (changed) {
+      ensureHistoricalExec(historyRequests, main, historyKinds, { display: true }).then(function (changed) {
         if (changed) render();
       });
     }
@@ -723,6 +723,7 @@ function renderAccountDetail(st, id) {
       }
       if (frag) listHost.appendChild(frag);
       listHost.appendChild(bottomBar);
+      fillVisibleExecQuotes(st, sortedTrades.slice(tradeStart, tradeEnd), main);
     };
     paintTradeList();
     tradeSearchRepaint = { id: acc.id, fn: paintTradeList };
@@ -750,4 +751,22 @@ function renderAccountDetail(st, id) {
     emptyTrades.appendChild(eAdd);
     host.appendChild(emptyTrades);
   }
+}
+
+// The Exec. row of the buys and sells on screen is a display-only reference
+// quote: it is fetched for the visible page only (render() fills the quotes
+// the totals need for every record), then the page repaints once.
+function fillVisibleExecQuotes(st, visible, main) {
+  if (!visible || !visible.length) return;
+  var kinds = {};
+  try {
+    (st.accounts || []).forEach(function (a) {
+      if (a && a.ticker) kinds[String(a.ticker).toUpperCase()] = a.kind;
+    });
+  } catch (e) { kinds = {}; }
+  try {
+    ensureHistoricalExec(visible, main, kinds, { display: true }).then(function (changed) {
+      if (changed) { try { paintWhenIdle(); } catch (e) { /* the next paint shows it */ } }
+    }, function () { /* offline: rows keep their placeholder */ });
+  } catch (e) { /* never breaks the list */ }
 }

@@ -6,7 +6,7 @@
 // and keeping it stops the banner from reappearing after a wipe.
 var WIPE_LOCAL_KEYS = [
   'inoculens.sync.v1', 'inoculens.price-data-sync.v1', 'inoculens.oauth.v1',
-  'inoculens.fxcache.v1', 'inoculens.histcache.v1', 'inoculens.tradepagesize.v1',
+  'inoculens.fxcache.v1', 'inoculens.histcache.v1', 'inoculens.histcache.v2', 'inoculens.tradepagesize.v1',
   'plutus.networth-history.v1', 'plutus.networth-history-ranges.v1'
 ];
 var WIPE_IDB_NAMES = ['inoculens.plutus.attachments', 'plutus.networth-history'];
