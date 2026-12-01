@@ -170,7 +170,7 @@ function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallet
     var name = document.createElement('strong');
     name.textContent = w.name;
     top.appendChild(name);
-    var status = lightningWalletStatus(w);
+    var status = lightningWalletStatus(w, null, st);
     if (w.lightning.custodial) top.appendChild(lnChip('Custodial'));
     if (status === 'closed') top.appendChild(lnChip('Closed', 'is-closed'));
     if (status === 'archived') top.appendChild(lnChip('Archived', 'is-closed'));
@@ -185,10 +185,10 @@ function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallet
     var row = rowsW && typeof rowsW.get === 'function' ? rowsW.get('BTC') : null;
     if (row && row.marketValue !== null && Number(row.qtyHeld) > 0) amount.textContent += ' (≈ ' + fmtMoney(row.marketValue, main) + ')';
     card.appendChild(amount);
-    var chs = lightningChannels(w);
+    var chs = lightningWalletChannels(st, w);
     var nOpen = 0, nClosing = 0, nClosed = 0;
-    chs.forEach(function (c) {
-      var s = lightningChannelStatus(c);
+    chs.forEach(function (e) {
+      var s = lightningChannelStatus(e.channel);
       if (s === 'open') nOpen++; else if (s === 'closing') nClosing++; else nClosed++;
     });
     var bits = [];
@@ -208,85 +208,129 @@ function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallet
   return section;
 }
 
-// Channels section of a wallet: one card per channel, newest first.
+// Channels section of a wallet: one card per channel it owns a share of
+// (its own and those shared with other accounts' wallets), grouped by node
+// when there are several, open before closed, newest first.
 function buildLightningChannelsSection(st, wallet, host, dtrades) {
-  var chs = lightningChannels(wallet).slice().sort(function (a, b) {
+  var entries = lightningWalletChannels(st, wallet).slice().sort(function (x, y) {
+    var nx = lightningNodeOf(x.channel), ny = lightningNodeOf(y.channel);
+    if (nx !== ny) return nx === '' ? 1 : ny === '' ? -1 : (nx < ny ? -1 : 1);
+    var a = x.channel, b = y.channel;
     var sa = a.close ? 1 : 0, sb = b.close ? 1 : 0;
     if (sa !== sb) return sa - sb;
     return a.openedAt < b.openedAt ? 1 : a.openedAt > b.openedAt ? -1 : 0;
   });
-  var shell = lnSectionShell(host, 'Channels', chs.length);
+  var shell = lnSectionShell(host, 'Channels', entries.length);
   var section = shell.section;
   section.setAttribute('data-ln-channels', wallet.id);
   if (typeof lightningChannelSectionActions === 'function') lightningChannelSectionActions(st, wallet, shell.actions);
+  var status = lightningWalletStatus(wallet, null, st);
   var noteBits = [];
   if (wallet.lightning.custodial) noteBits.push('Custodial: the provider runs the channels.');
-  if (lightningWalletStatus(wallet) === 'archived') noteBits.push('Archived ' + fmtDateDmy(wallet.lightning.archivedAt) + '.');
-  else if (lightningWalletStatus(wallet) === 'closed') noteBits.push('All channels are closed: nothing can be recorded after ' + fmtDateDmy(lightningWalletEndDate(wallet)) + ' until a new channel opens.');
+  if (status === 'archived') noteBits.push('Archived ' + fmtDateDmy(wallet.lightning.archivedAt) + '.');
+  else if (status === 'closed') noteBits.push('All channels are closed: nothing can be recorded after ' + fmtDateDmy(lightningWalletEndDate(wallet, st)) + ' until a new channel opens.');
   if (noteBits.length) section.appendChild(lnLine('ln-wallet-note', noteBits.join(' ')));
   var list = document.createElement('div');
   list.className = 'debt-position-list ln-channel-list';
-  if (!chs.length) {
+  if (!entries.length) {
     list.appendChild(lnLine('muted debt-empty', wallet.lightning.custodial
       ? 'Custodial wallets have no channels of their own: record deposits, payments and withdrawals as records.'
       : 'No channels yet.'));
   }
-  chs.forEach(function (ch) {
-    var card = document.createElement('article');
-    card.className = 'debt-position-card ln-channel-card';
-    card.setAttribute('data-ln-channel', ch.id);
-    var top = document.createElement('div');
-    top.className = 'debt-position-top';
-    var name = document.createElement('strong');
-    name.textContent = lnChannelTitle(ch);
-    top.appendChild(name);
-    var status = lightningChannelStatus(ch);
-    top.appendChild(status === 'open' ? lnChip('Open', 'is-open')
-      : status === 'closing' ? lnChip('Closing', 'is-closing') : lnChip('Closed', 'is-closed'));
-    if (typeof lightningChannelActions === 'function') {
-      var actions = document.createElement('div');
-      actions.className = 'stake-reward-actions ln-channel-actions';
-      lightningChannelActions(st, wallet, ch, actions);
-      if (actions.childNodes.length) top.appendChild(actions);
+  var nodes = dict();
+  entries.forEach(function (e) { nodes[lightningNodeOf(e.channel)] = true; });
+  var grouped = Object.keys(nodes).length > 1;
+  var lastNode = null;
+  entries.forEach(function (e) {
+    var ch = e.channel;
+    var node = lightningNodeOf(ch);
+    if (grouped && node !== lastNode) {
+      var h = lnLine('ln-node-head', node || 'No node name');
+      h.setAttribute('data-ln-node', node);
+      list.appendChild(h);
+      lastNode = node;
     }
-    card.appendChild(top);
-    var cap = lightningChannelCapacity(st, wallet, ch);
-    var capTxt = 'Capacity ' + fmtSats(exactNumOrStr(cap, LIGHTNING_DECIMALS));
-    if (lnPresent(ch.peerAmount) && ch.funder !== 'peer') capTxt += ' · peer put in ' + fmtSats(ch.peerAmount);
-    card.appendChild(lnLine('debt-position-amount', capTxt));
-    var funder = ch.funder === 'self' ? 'funded by you' : ch.funder === 'peer' ? 'funded by the peer' : 'funded by both';
-    card.appendChild(lnLine(null, 'Opened ' + fmtDateDmy(ch.openedAt) + ' · ' + funder));
-    var cur = lightningChannelCurrentIds(ch);
-    var idBits = [];
-    if (cur.fundingTxid) idBits.push('Funding ' + lnShortHash(cur.fundingTxid) + (lnPresent(cur.fundingVout) ? ':' + cur.fundingVout : ''));
-    if (cur.scid) idBits.push('ID ' + cur.scid);
-    if (idBits.length) {
-      var ids = lnLine('ln-ids', idBits.join(' · '));
-      ids.title = [cur.fundingTxid ? cur.fundingTxid + (lnPresent(cur.fundingVout) ? ':' + cur.fundingVout : '') : '', cur.scid || ''].filter(Boolean).join('\n');
-      card.appendChild(ids);
-    }
-    var splices = Array.isArray(ch.splices) ? ch.splices : [];
-    if (splices.length) {
-      var nIn = splices.filter(function (s) { return s.direction === 'in'; }).length;
-      card.appendChild(lnLine(null, splices.length + (splices.length === 1 ? ' splice' : ' splices') +
-        ' (' + nIn + ' in, ' + (splices.length - nIn) + ' out) · last ' + fmtDateDmy(splices[splices.length - 1].at)));
-    }
-    if (ch.close) {
-      var f = lightningChannelFlows(st, wallet, ch);
-      var how = ch.close.kind === 'force' ? 'force-closed' : 'closed cooperatively';
-      var by = ch.close.by === 'self' ? 'by you' : 'by the peer';
-      var txt = 'Closed ' + fmtDateDmy(ch.close.at) + ' · ' + how + ' ' + by;
-      if (f.closeLeft > 0n || f.closeArrived > 0n) {
-        var cost = f.closeLeft - f.closeArrived;
-        txt += ' · ' + fmtSats(exactNumOrStr(f.closeArrived, LIGHTNING_DECIMALS)) + ' came back' +
-          (cost > 0n ? ', cost ' + fmtSats(exactNumOrStr(cost, LIGHTNING_DECIMALS)) : cost < 0n ? ', gained ' + fmtSats(exactNumOrStr(-cost, LIGHTNING_DECIMALS)) : '');
-      }
-      card.appendChild(lnLine(null, txt));
-      if (status === 'closing') card.appendChild(lnLine('ln-locked', 'Funds unlock on ' + fmtDateDmy(ch.close.availableAt)));
-    }
-    if (ch.note) card.appendChild(lnLine('debt-position-notes', ch.note));
-    list.appendChild(card);
+    list.appendChild(lnChannelCard(st, wallet, e.host, ch, grouped));
   });
   section.appendChild(list);
   return section;
+}
+
+function lnSatsOf(msat) {
+  return fmtSats(exactNumOrStr(msat, LIGHTNING_DECIMALS));
+}
+
+// One channel card in `wallet`'s view (`hostWallet` holds the entry).
+function lnChannelCard(st, wallet, hostWallet, ch, grouped) {
+  var card = document.createElement('article');
+  card.className = 'debt-position-card ln-channel-card';
+  card.setAttribute('data-ln-channel', ch.id);
+  var top = document.createElement('div');
+  top.className = 'debt-position-top';
+  var name = document.createElement('strong');
+  name.textContent = lnChannelTitle(ch);
+  top.appendChild(name);
+  var status = lightningChannelStatus(ch);
+  top.appendChild(status === 'open' ? lnChip('Open', 'is-open')
+    : status === 'closing' ? lnChip('Closing', 'is-closing') : lnChip('Closed', 'is-closed'));
+  var shares = lightningChannelShares(st, hostWallet.id, ch);
+  var shared = shares.length > 1;
+  if (shared) top.appendChild(lnChip('Shared'));
+  if (!grouped && lightningNodeOf(ch)) top.appendChild(lnChip(lightningNodeOf(ch)));
+  if (typeof lightningChannelActions === 'function') {
+    var actions = document.createElement('div');
+    actions.className = 'stake-reward-actions ln-channel-actions';
+    lightningChannelActions(st, wallet, ch, actions);
+    if (actions.childNodes.length) top.appendChild(actions);
+  }
+  card.appendChild(top);
+  var cap = lightningChannelCapacity(st, hostWallet, ch);
+  var capTxt = 'Capacity ' + lnSatsOf(cap);
+  if (lnPresent(ch.peerAmount) && ch.funder !== 'peer') capTxt += ' · peer put in ' + fmtSats(ch.peerAmount);
+  card.appendChild(lnLine('debt-position-amount', capTxt));
+  if (shared) {
+    var mine = null;
+    var others = [];
+    shares.forEach(function (x) {
+      if (x.walletId === wallet.id) { mine = x; return; }
+      var w = accountById(st, x.walletId);
+      var owner = w && w.lightning ? accountById(st, w.lightning.parentId) : null;
+      others.push((owner ? owner.name : (w ? w.name : '?')) + ' ' + lnSatsOf(x.contributed));
+    });
+    var sh = lnLine('ln-share', 'This account’s share ' + lnSatsOf(mine ? mine.contributed : 0n) + ' · with ' + others.join(', '));
+    sh.setAttribute('data-ln-share', wallet.id);
+    card.appendChild(sh);
+  }
+  var funder = ch.funder === 'self' ? (shared ? 'funded by ' + shares.length + ' accounts' : 'funded by you') : ch.funder === 'peer' ? 'funded by the peer' : 'funded by both';
+  card.appendChild(lnLine(null, 'Opened ' + fmtDateDmy(ch.openedAt) + ' · ' + funder));
+  var cur = lightningChannelCurrentIds(ch);
+  var idBits = [];
+  if (cur.fundingTxid) idBits.push('Funding ' + lnShortHash(cur.fundingTxid) + (lnPresent(cur.fundingVout) ? ':' + cur.fundingVout : ''));
+  if (cur.scid) idBits.push('ID ' + cur.scid);
+  if (idBits.length) {
+    var ids = lnLine('ln-ids', idBits.join(' · '));
+    ids.title = [cur.fundingTxid ? cur.fundingTxid + (lnPresent(cur.fundingVout) ? ':' + cur.fundingVout : '') : '', cur.scid || ''].filter(Boolean).join('\n');
+    card.appendChild(ids);
+  }
+  var splices = Array.isArray(ch.splices) ? ch.splices : [];
+  if (splices.length) {
+    var nIn = splices.filter(function (x) { return x.direction === 'in'; }).length;
+    card.appendChild(lnLine(null, splices.length + (splices.length === 1 ? ' splice' : ' splices') +
+      ' (' + nIn + ' in, ' + (splices.length - nIn) + ' out) · last ' + fmtDateDmy(splices[splices.length - 1].at)));
+  }
+  if (ch.close) {
+    var f = lightningChannelFlows(st, shared ? wallet : null, ch);
+    var how = ch.close.kind === 'force' ? 'force-closed' : 'closed cooperatively';
+    var by = ch.close.by === 'self' ? 'by you' : 'by the peer';
+    var txt = 'Closed ' + fmtDateDmy(ch.close.at) + ' · ' + how + ' ' + by;
+    if (f.closeLeft > 0n || f.closeArrived > 0n) {
+      var cost = f.closeLeft - f.closeArrived;
+      txt += ' · ' + lnSatsOf(f.closeArrived) + ' came back' + (shared ? ' to this account' : '') +
+        (cost > 0n ? ', cost ' + lnSatsOf(cost) : cost < 0n ? ', gained ' + lnSatsOf(-cost) : '');
+    }
+    card.appendChild(lnLine(null, txt));
+    if (status === 'closing') card.appendChild(lnLine('ln-locked', 'Funds unlock on ' + fmtDateDmy(ch.close.availableAt)));
+  }
+  if (ch.note) card.appendChild(lnLine('debt-position-notes', ch.note));
+  return card;
 }
