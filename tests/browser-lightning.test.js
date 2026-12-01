@@ -165,13 +165,13 @@ const TX = 'ab'.repeat(32);
   assert.match(await formError(), /Not enough in Lightning/);
   await page.evaluate(() => closeDialog('trade-dialog'));
 
-  // --- Splice in from cold storage (card button) ---
+  // --- Splice in from the same account (card button) ---
   st = await stored();
   st.trades.push({ id: 'c1', type: 'buy', accountId: 'cold', symbol: 'BTC', qty: 0.1, total: 6000, currency: 'EUR', date: '2026-01-06', fee: 0, feeCurrency: 'EUR', fxLock: lock });
   await page.evaluate((s) => localStorage.setItem('inoculens.v2', JSON.stringify(s)), st);
   await go('/account/' + W);
   await page.click('button[aria-label="Splice ACINQ"]');
-  await page.selectOption('#ln-sp-account', 'cold');
+  await page.selectOption('#ln-sp-account', 'btc');
   await page.fill('#ln-sp-amount', '250000');
   await page.fill('#ln-sp-fee', '400');
   await setv('ln-date', '01/03/2026');

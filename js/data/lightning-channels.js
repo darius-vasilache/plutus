@@ -223,8 +223,8 @@ function lightningCheck(st, accountIds, newRecords) {
     }
     if (!isValidLightningBlock(w, st.accounts)) return 'These channel details do not fit together — check the dates and ids.';
     // Records in a channel wallet stay inside its lifetime.
-    var start = lightningWalletStartDate(w);
-    var end = lightningWalletEndDate(w);
+    var start = lightningWalletStartDate(w, st);
+    var end = lightningWalletEndDate(w, st);
     var one = dict();
     one[w.id] = true;
     for (var k = 0; k < trades.length; k++) {
@@ -298,13 +298,20 @@ function lnUniqueWalletName(st, parentId, wanted) {
   return base + ' ' + uid();
 }
 
+// Name for a wallet created without one: "Lightning", or "<account>
+// Lightning" once a "Lightning" exists (each funding account gets its own).
+function lnDefaultWalletName(st, parent) {
+  var taken = (st.accounts || []).some(function (a) { return a && String(a.name).toLowerCase() === 'lightning'; });
+  return taken && parent ? String(parent.name).slice(0, 60) + ' Lightning' : 'Lightning';
+}
+
 // A new Lightning wallet under `parentId`. Returns the account or { error }.
 function lightningCreateWallet(st, parentId, name, custodial) {
   var parent = accountById(st, parentId);
   if (!parent || isLightningAccount(parent) || String(parent.ticker).toUpperCase() !== 'BTC' || (parent.kind && parent.kind !== 'crypto')) {
     return { error: 'Lightning wallets belong to an on-chain BTC account.' };
   }
-  var nm = lnUniqueWalletName(st, parentId, name);
+  var nm = lnUniqueWalletName(st, parentId, String(name || '').trim() || (custodial ? 'Lightning' : lnDefaultWalletName(st, parent)));
   if (nm.length > 80) return { error: 'Keep the wallet name under 80 characters.' };
   var w = { id: uid(), name: nm, ticker: 'BTC', kind: 'crypto', createdAt: new Date().toISOString(), lightning: { parentId: parentId, channels: [] } };
   if (custodial) w.lightning.custodial = true;
@@ -313,92 +320,238 @@ function lightningCreateWallet(st, parentId, name, custodial) {
   return w;
 }
 
-function lnWalletFor(st, input, parentId) {
-  if (input.walletId) {
-    var w = accountById(st, input.walletId);
-    if (!w || !isLightningAccount(w) || w.lightning.parentId !== parentId) return { error: 'Pick one of this account’s Lightning wallets.' };
-    if (lightningWalletStatus(w) === 'archived') return { error: w.name + ' is archived — restore it first.' };
-    return { wallet: w, created: false };
-  }
-  var made = lightningCreateWallet(st, parentId, input.newWalletName, false);
-  if (made.error) return made;
-  return { wallet: made, created: true };
-}
-
 function lnOnchainBtc(st, id) {
   var a = accountById(st, id);
   return (a && !isLightningAccount(a) && String(a.ticker).toUpperCase() === 'BTC' && (!a.kind || a.kind === 'crypto')) ? a : null;
 }
 
+// A wallet a channel share may live in: a Lightning wallet of your own node
+// (not custodial, not archived). Returns the wallet or { error }.
+function lnUsableWallet(st, id, forName) {
+  var w = accountById(st, id);
+  if (!w || !isLightningAccount(w)) return { error: 'Pick one of the Lightning wallets' + (forName ? ' of ' + forName : '') + '.' };
+  if (lightningWalletStatus(w) === 'archived') return { error: w.name + ' is archived — restore it first.' };
+  if (w.lightning.custodial) return { error: w.name + ' is custodial: channels belong in a wallet of your own node.' };
+  return { wallet: w };
+}
+
+// The wallet a funding line lands in: the one picked, else the wallet of
+// that account already holding a share of the channel, else (no new name
+// given) the account's only wallet of its own node, else a new wallet
+// under the account. Returns { wallet, created } or { error }.
+function lnLineWallet(st, line, shareWalletIds) {
+  if (line.walletId) {
+    var u = lnUsableWallet(st, line.walletId, line.source.name);
+    if (u.error) return u;
+    return { wallet: u.wallet, created: false };
+  }
+  for (var i = 0; i < (shareWalletIds || []).length; i++) {
+    var w = accountById(st, shareWalletIds[i]);
+    if (w && isLightningAccount(w) && w.lightning.parentId === line.source.id && !w.lightning.custodial && lightningWalletStatus(w) !== 'archived') {
+      return { wallet: w, created: false };
+    }
+  }
+  if (!line.newWalletName) {
+    var own = lightningWalletsOf(st, line.source.id).filter(function (x) {
+      return !x.lightning.custodial && lightningWalletStatus(x) !== 'archived';
+    });
+    if (own.length === 1) return { wallet: own[0], created: false };
+  }
+  var made = lightningCreateWallet(st, line.source.id, line.newWalletName, false);
+  if (made.error) return made;
+  return { wallet: made, created: true };
+}
+
+// Funding lines (open, splice in): [{ accountId, walletId?, newWalletName?,
+// amountSats, feeSats?, lnFeeSats? }] -> { lines } or { error }. Each line
+// is an on-chain account funding its own part; an account funds once.
+function lnParseFundingLines(st, raw) {
+  if (!Array.isArray(raw) || !raw.length) return { error: 'Add the on-chain account that funded the channel.' };
+  if (raw.length > LN_MAX_LINES) return { error: 'At most ' + LN_MAX_LINES + ' accounts per event.' };
+  var seen = dict();
+  var lines = [];
+  for (var i = 0; i < raw.length; i++) {
+    var r = raw[i] || {};
+    var source = lnOnchainBtc(st, lnUnits(r.accountId));
+    if (!source) return { error: 'Pick the on-chain BTC account each part came from.' };
+    if (seen[source.id]) return { error: source.name + ' is listed twice — put its whole part on one line.' };
+    seen[source.id] = true;
+    var amount = lnSatsMsat(r.amountSats, false);
+    var fee = lnSatsMsat(r.feeSats, true);
+    var lnFee = lnSatsMsat(r.lnFeeSats, true);
+    if (amount === null || fee === null || lnFee === null) return { error: 'Enter amounts in sats (up to 3 decimals for millisats).' };
+    if (amount <= 0n) return { error: 'Enter how many sats ' + source.name + ' put in.' };
+    if (amount % 1000n !== 0n || fee % 1000n !== 0n) return { error: 'On-chain amounts are whole sats.' };
+    lines.push({ source: source, walletId: lnUnits(r.walletId), newWalletName: lnUnits(r.newWalletName), amount: amount, fee: fee, lnFee: lnFee });
+  }
+  return { lines: lines };
+}
+
+// Lightning amounts split in whole sats when the total is whole sats, in
+// msat otherwise.
+function lnUnitFor(total) {
+  return total % 1000n === 0n ? 1000n : 1n;
+}
+
+// Fees over lines: 'manual' keeps each line's own fee (the total is their
+// sum); otherwise the total is split by the lines' amounts.
+function lnSpreadFee(lines, key, total, unit, manual) {
+  if (manual) return lines.reduce(function (a, l) { return a + l[key]; }, 0n);
+  var parts = lightningSplit(total, lines.map(function (l) { return l.amount; }), unit);
+  lines.forEach(function (l, i) { l[key] = parts[i]; });
+  return total;
+}
+
+// Removes wallets among `ids` left with nothing: no channel of their own,
+// no record, not custodial (wallets a channel open created). Returns the
+// removed ids.
+function lnDropEmptyWallets(st, ids) {
+  var gone = [];
+  var seen = dict();
+  (ids || []).forEach(function (id) {
+    if (!id || seen[id]) return;
+    seen[id] = true;
+    var w = accountById(st, id);
+    if (!w || !isLightningAccount(w) || w.lightning.custodial || lnPresent(w.lightning.archivedAt)) return;
+    if (lightningChannels(w).length) return;
+    var one = dict();
+    one[id] = true;
+    if ((st.trades || []).some(function (t) { return lnTouches(t, one); })) return;
+    gone.push(id);
+  });
+  if (gone.length) st.accounts = st.accounts.filter(function (a) { return gone.indexOf(a.id) === -1; });
+  return gone;
+}
+
+function lnUnion() {
+  var out = [];
+  var seen = dict();
+  Array.prototype.forEach.call(arguments, function (list) {
+    (list || []).forEach(function (id) { if (id && !seen[id]) { seen[id] = true; out.push(id); } });
+  });
+  return out;
+}
+
 // Open a channel (or, with input.channelId, change an existing open).
-// input: { parentId, sourceId?, walletId? | newWalletName?, funder, date,
-//   amountSats, onchainFeeSats, lnFeeSats, peerAmountSats, peer,
-//   fundingTxid, fundingVout, scid, note, channelId? }
+// input: { parentId (the account the record is made on), funder, date,
+//   lines: [{ accountId, walletId? | newWalletName?, amountSats, feeSats?,
+//   lnFeeSats? }], feeSplit: 'auto'|'manual', onchainFeeSats, lnFeeSats,
+//   peerAmountSats, peer, node, fundingTxid, fundingVout, scid, note,
+//   walletId? (peer-funded: the wallet it opens into), channelId? }
+// Without `lines`, one line from sourceId (or parentId) with amountSats,
+// walletId / newWalletName. Each funding account's part lands in its own
+// wallet (the first line's wallet hosts the channel entry); the on-chain
+// and Lightning fees split by the parts unless feeSplit is 'manual'.
 function lnOpenChannelImpl(st, input) {
   input = input || {};
   var editing = !!input.channelId;
-  var parent = lnOnchainBtc(st, input.parentId);
-  if (!parent) return { error: 'Channels are opened from an on-chain BTC account.' };
   if (LN_FUNDERS.indexOf(input.funder) === -1) return { error: 'Choose who funded the channel.' };
   if (!lnValidDate(input.date)) return { error: 'Enter a valid date (not in the future).' };
   var self = input.funder !== 'peer';
-  var amount = lnSatsMsat(input.amountSats, !self);
+  var manual = input.feeSplit === 'manual';
   var chainFee = lnSatsMsat(input.onchainFeeSats, true);
   var lnFee = lnSatsMsat(input.lnFeeSats, true);
   var peerAmt = lnSatsMsat(input.peerAmountSats, true);
-  if (amount === null || chainFee === null || lnFee === null || peerAmt === null) return { error: 'Enter amounts in sats (up to 3 decimals for millisats).' };
-  if (self && amount <= 0n) return { error: 'Enter how many sats you put into the channel.' };
-  if (!self && (amount !== 0n || chainFee !== 0n)) return { error: 'A channel the peer funded moves nothing from your on-chain account.' };
-  if (amount % 1000n !== 0n || chainFee % 1000n !== 0n) return { error: 'On-chain amounts are whole sats.' };
+  var legacyAmt = lnSatsMsat(input.amountSats, true);
+  if (chainFee === null || lnFee === null || peerAmt === null || legacyAmt === null) return { error: 'Enter amounts in sats (up to 3 decimals for millisats).' };
+  if (!self && (legacyAmt !== 0n || chainFee !== 0n || (Array.isArray(input.lines) && input.lines.length))) {
+    return { error: 'A channel the peer funded moves nothing from your on-chain accounts.' };
+  }
+  if (chainFee % 1000n !== 0n) return { error: 'On-chain amounts are whole sats.' };
   if (input.funder === 'peer' && peerAmt <= 0n) return { error: 'Enter the channel size the peer funded.' };
-  var source = self ? lnOnchainBtc(st, input.sourceId || input.parentId) : null;
-  if (self && !source) return { error: 'Pick the on-chain BTC account that funded the channel.' };
+  var lines = [];
+  if (self) {
+    var raw = Array.isArray(input.lines) ? input.lines : [{
+      accountId: input.sourceId || input.parentId, walletId: input.walletId, newWalletName: input.newWalletName, amountSats: input.amountSats
+    }];
+    var parsed = lnParseFundingLines(st, raw);
+    if (parsed.error) return parsed;
+    lines = parsed.lines;
+    chainFee = lnSpreadFee(lines, 'fee', chainFee, 1000n, manual);
+    lnFee = lnSpreadFee(lines, 'lnFee', lnFee, lnUnitFor(lnFee), manual);
+  }
   var ids = lnIdsFrom(input);
   var idErr = lnIdsError(ids, true);
   if (idErr) return { error: idErr };
   var peer = lnUnits(input.peer);
   if (peer.length > LN_PEER_MAX) return { error: 'Keep the peer name under ' + LN_PEER_MAX + ' characters.' };
+  var node = lnUnits(input.node);
+  if (node.length > LN_NODE_MAX) return { error: 'Keep the node name under ' + LN_NODE_MAX + ' characters.' };
   var note = lnUnits(input.note);
 
-  var wallet, created = false, ch, pos = -1;
+  var host = null, ch, pos = -1, before = [];
   if (editing) {
     var found = lightningFindChannel(st, input.channelId);
     if (!found) return { error: 'That channel no longer exists.' };
-    wallet = found.wallet;
-    if (wallet.lightning.parentId !== parent.id) return { error: 'That channel belongs to another account.' };
+    host = found.wallet;
     ch = found.channel;
+    before = lightningChannelWalletIds(st, host.id, ch.id);
     pos = lnRemoveRecords(st, function (c) { return c.channelId === ch.id && (c.action === 'open' || c.action === 'fee'); });
-    ['peer', 'fundingTxid', 'fundingVout', 'scid', 'peerAmount', 'note'].forEach(function (k) { try { delete ch[k]; } catch (e) { ch[k] = undefined; } });
+    ['peer', 'node', 'fundingTxid', 'fundingVout', 'scid', 'peerAmount', 'note'].forEach(function (k) { try { delete ch[k]; } catch (e) { ch[k] = undefined; } });
   } else {
-    var wf = lnWalletFor(st, input, parent.id);
-    if (wf.error) return wf;
-    wallet = wf.wallet;
-    created = wf.created;
     ch = { id: uid() };
-    wallet.lightning.channels.push(ch);
   }
+  // Wallets: one per funding line (peer-funded: the one it opens into).
+  var created = false;
+  for (var i = 0; i < lines.length; i++) {
+    var lw = lnLineWallet(st, lines[i], before);
+    if (lw.error) return lw;
+    lines[i].wallet = lw.wallet;
+    if (lw.created && i === 0) created = true;
+  }
+  var lineWalletIds = lines.map(function (l) { return l.wallet.id; });
+  for (var d = 0; d < lineWalletIds.length; d++) {
+    if (lineWalletIds.indexOf(lineWalletIds[d]) !== d) return { error: lines[d].wallet.name + ' gets two parts — each account funds its own wallet.' };
+  }
+  var target;
+  if (self) {
+    target = (host && lineWalletIds.indexOf(host.id) !== -1) ? host : lines[0].wallet;
+  } else if (host) {
+    target = host;
+  } else if (input.walletId) {
+    var pw = lnUsableWallet(st, input.walletId);
+    if (pw.error) return pw;
+    target = pw.wallet;
+  } else {
+    if (!lnOnchainBtc(st, input.parentId)) return { error: 'Channels are opened from an on-chain BTC account.' };
+    var nw = lightningCreateWallet(st, input.parentId, input.newWalletName, false);
+    if (nw.error) return nw;
+    target = nw;
+    created = true;
+  }
+  // The channel entry lives in its host: the first funding wallet when the
+  // old host no longer funds it.
+  if (host && host.id !== target.id) host.lightning.channels = lightningChannels(host).filter(function (c) { return c.id !== ch.id; });
+  if (!host || host.id !== target.id) target.lightning.channels.push(ch);
   ch.funder = input.funder;
   ch.openedAt = input.date;
   if (peer) ch.peer = peer;
+  if (node) ch.node = node;
   normalizeLightningIds(ids, ch);
   if (peerAmt > 0n) ch.peerAmount = lnBtc(peerAmt);
   if (note) ch.note = note.slice(0, LN_NOTE_MAX);
 
-  var link = { walletId: wallet.id, channelId: ch.id, action: 'open' };
   var made = [];
+  lines.forEach(function (l) {
+    made.push(lnTransfer(st, l.source.id, l.wallet.id, l.amount + l.fee, l.fee, input.date, note,
+      { walletId: l.wallet.id, channelId: ch.id, action: 'open' }, ids.fundingTxid));
+  });
+  var feeNote = 'Channel fees' + (peer ? ' · ' + peer : '');
   if (self) {
-    made.push(lnTransfer(st, source.id, wallet.id, amount + chainFee, chainFee, input.date, note, link, ids.fundingTxid));
-  }
-  if (lnFee > 0n) {
-    made.push(lnExpense(st, wallet.id, lnFee, input.date, 'Channel fees' + (peer ? ' · ' + peer : ''),
-      { walletId: wallet.id, channelId: ch.id, action: 'fee' }));
+    lines.forEach(function (l) {
+      if (l.lnFee > 0n) made.push(lnExpense(st, l.wallet.id, l.lnFee, input.date, feeNote, { walletId: l.wallet.id, channelId: ch.id, action: 'fee' }));
+    });
+  } else if (lnFee > 0n) {
+    made.push(lnExpense(st, target.id, lnFee, input.date, feeNote, { walletId: target.id, channelId: ch.id, action: 'fee' }));
   }
   // An edited open keeps its place in the store; a new one goes last.
   lnInsertRecords(st, made, pos);
-  var touched = [wallet.id].concat(source ? [source.id] : []);
+  var dropped = lnDropEmptyWallets(st, before.filter(function (id) { return id !== target.id && lineWalletIds.indexOf(id) === -1; }));
+  var touched = lnUnion([target.id], lineWalletIds, lines.map(function (l) { return l.source.id; }),
+    before.filter(function (id) { return dropped.indexOf(id) === -1; }));
   var err = lightningCheck(st, touched, made);
   if (err) return { error: lnFeeOrderHint(err, lnFee, self) };
-  return { walletId: wallet.id, channelId: ch.id, walletCreated: created, records: made };
+  return { walletId: target.id, channelId: ch.id, walletCreated: created, walletIds: lnUnion([target.id], lineWalletIds), droppedWalletIds: dropped, records: made };
 }
 
 function lnFeeOrderHint(err, lnFee, self) {
@@ -417,39 +570,73 @@ function lightningFindChannel(st, channelId) {
 
 // Splice into or out of an open channel (or, with input.spliceId, change
 // an existing splice). input: { channelId, date, direction: 'in'|'out',
-//   amountSats, onchainFeeSats, accountId (on-chain account; '' with
-//   direction 'out' = paid to someone outside), payee, fundingTxid,
-//   fundingVout, scid, note, spliceId? }
+//   lines, feeSplit, onchainFeeSats, payee, fundingTxid, fundingVout, scid,
+//   note, spliceId? }
+// Splice in: funding lines as for an open ([{ accountId, walletId?,
+//   amountSats, feeSats? }]); each part lands in its account's wallet.
+// Splice out: [{ walletId (a wallet owning a share), accountId (on-chain
+//   account; '' = paid to someone outside), amountSats, feeSats? }].
+// Without `lines`: one line from / to accountId with amountSats (splice
+// out takes it from the channel's host wallet).
 function lnSpliceChannelImpl(st, input) {
   input = input || {};
   var found = lightningFindChannel(st, input.channelId);
   if (!found) return { error: 'Pick the channel to resize.' };
-  var wallet = found.wallet;
+  var host = found.wallet;
   var ch = found.channel;
   if (input.direction !== 'in' && input.direction !== 'out') return { error: 'Choose splice in or splice out.' };
   if (!lnValidDate(input.date)) return { error: 'Enter a valid date (not in the future).' };
   if (ch.close && !input.spliceId) return { error: 'That channel is closed.' };
-  var amount = lnSatsMsat(input.amountSats, false);
+  var manual = input.feeSplit === 'manual';
   var chainFee = lnSatsMsat(input.onchainFeeSats, true);
-  if (amount === null || chainFee === null) return { error: 'Enter amounts in sats.' };
-  if (amount <= 0n) return { error: 'Enter how many sats the splice moved.' };
-  if (amount % 1000n !== 0n || chainFee % 1000n !== 0n) return { error: 'On-chain amounts are whole sats.' };
-  var acctId = lnUnits(input.accountId);
-  var onchain = acctId ? lnOnchainBtc(st, acctId) : null;
-  if (input.direction === 'in' && !onchain) return { error: 'Pick the on-chain BTC account the sats came from.' };
-  if (acctId && !onchain) return { error: 'Pick an on-chain BTC account.' };
+  if (chainFee === null) return { error: 'Enter amounts in sats.' };
+  if (chainFee % 1000n !== 0n) return { error: 'On-chain amounts are whole sats.' };
   var ids = lnIdsFrom(input);
   var idErr = lnIdsError(ids, false);
   if (idErr) return { error: idErr };
   var note = lnUnits(input.note);
+  var before = lightningChannelWalletIds(st, host.id, ch.id);
+  var lines = [];
+  var rawLines = Array.isArray(input.lines) ? input.lines : null;
+  if (input.direction === 'in') {
+    if (!rawLines) {
+      if (!lnOnchainBtc(st, lnUnits(input.accountId))) return { error: 'Pick the on-chain BTC account the sats came from.' };
+      rawLines = [{ accountId: input.accountId, walletId: input.walletId, amountSats: input.amountSats }];
+    }
+    var parsed = lnParseFundingLines(st, rawLines);
+    if (parsed.error) return parsed;
+    lines = parsed.lines;
+  } else {
+    if (!rawLines) rawLines = [{ walletId: input.walletId || host.id, accountId: input.accountId, amountSats: input.amountSats }];
+    if (!rawLines.length) return { error: 'Add the wallet the sats left.' };
+    if (rawLines.length > LN_MAX_LINES) return { error: 'At most ' + LN_MAX_LINES + ' wallets per event.' };
+    var seenW = dict();
+    for (var i = 0; i < rawLines.length; i++) {
+      var r = rawLines[i] || {};
+      var wid = lnUnits(r.walletId);
+      if (before.indexOf(wid) === -1) return { error: 'Pick a wallet that owns a share of this channel.' };
+      if (seenW[wid]) return { error: 'Each wallet goes on one line.' };
+      seenW[wid] = true;
+      var acctId = lnUnits(r.accountId);
+      var dest = acctId ? lnOnchainBtc(st, acctId) : null;
+      if (acctId && !dest) return { error: 'Pick an on-chain BTC account.' };
+      var amount = lnSatsMsat(r.amountSats, false);
+      var fee = lnSatsMsat(r.feeSats, true);
+      if (amount === null || fee === null) return { error: 'Enter amounts in sats.' };
+      if (amount <= 0n) return { error: 'Enter how many sats the splice moved.' };
+      if (amount % 1000n !== 0n || fee % 1000n !== 0n) return { error: 'On-chain amounts are whole sats.' };
+      lines.push({ wallet: accountById(st, wid), dest: dest, amount: amount, fee: fee });
+    }
+  }
+  chainFee = lnSpreadFee(lines, 'fee', chainFee, 1000n, manual);
   var splices = Array.isArray(ch.splices) ? ch.splices : (ch.splices = []);
   var sp, pos = -1;
   if (input.spliceId) {
     sp = null;
-    for (var i = 0; i < splices.length; i++) if (splices[i].id === input.spliceId) sp = splices[i];
+    for (var k = 0; k < splices.length; k++) if (splices[k].id === input.spliceId) sp = splices[k];
     if (!sp) return { error: 'That splice no longer exists.' };
     pos = lnRemoveRecords(st, function (c) { return c.channelId === ch.id && c.spliceId === sp.id; });
-    ['fundingTxid', 'fundingVout', 'scid'].forEach(function (k) { try { delete sp[k]; } catch (e) { sp[k] = undefined; } });
+    ['fundingTxid', 'fundingVout', 'scid'].forEach(function (key) { try { delete sp[key]; } catch (e) { sp[key] = undefined; } });
   } else {
     sp = { id: uid() };
     splices.push(sp);
@@ -459,24 +646,110 @@ function lnSpliceChannelImpl(st, input) {
   normalizeLightningIds(ids, sp);
   // Keep splices in date order (equal dates keep entry order).
   splices.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
-  var link = { walletId: wallet.id, channelId: ch.id, action: input.direction === 'in' ? 'splice-in' : 'splice-out', spliceId: sp.id };
-  var rec = input.direction === 'in'
-    ? lnTransfer(st, onchain.id, wallet.id, amount + chainFee, chainFee, input.date, note, link, ids.fundingTxid)
-    : lnTransfer(st, wallet.id, onchain ? onchain.id : '', amount + chainFee, chainFee, input.date, note, link, ids.fundingTxid, lnUnits(input.payee) || 'Splice-out payment');
-  lnInsertRecords(st, [rec], pos);
-  var err = lightningCheck(st, [wallet.id].concat(onchain ? [onchain.id] : []), [rec]);
+  var action = input.direction === 'in' ? 'splice-in' : 'splice-out';
+  var made = [];
+  if (input.direction === 'in') {
+    for (var j = 0; j < lines.length; j++) {
+      var lw = lnLineWallet(st, lines[j], before);
+      if (lw.error) return lw;
+      lines[j].wallet = lw.wallet;
+    }
+  }
+  var wids = lines.map(function (l) { return l.wallet.id; });
+  for (var d = 0; d < wids.length; d++) {
+    if (wids.indexOf(wids[d]) !== d) return { error: lines[d].wallet.name + ' gets two parts — each account funds its own wallet.' };
+  }
+  lines.forEach(function (l) {
+    var link = { walletId: l.wallet.id, channelId: ch.id, action: action, spliceId: sp.id };
+    made.push(input.direction === 'in'
+      ? lnTransfer(st, l.source.id, l.wallet.id, l.amount + l.fee, l.fee, input.date, note, link, ids.fundingTxid)
+      : lnTransfer(st, l.wallet.id, l.dest ? l.dest.id : '', l.amount + l.fee, l.fee, input.date, note, link, ids.fundingTxid, lnUnits(input.payee) || 'Splice-out payment'));
+  });
+  lnInsertRecords(st, made, pos);
+  var dropped = lnDropEmptyWallets(st, before.filter(function (id) { return id !== host.id && wids.indexOf(id) === -1; }));
+  var touched = lnUnion(wids, lines.map(function (l) { return l.source ? l.source.id : (l.dest ? l.dest.id : ''); }),
+    before.filter(function (id) { return dropped.indexOf(id) === -1; }));
+  var err = lightningCheck(st, touched, made);
   if (err) return { error: err };
-  return { walletId: wallet.id, channelId: ch.id, spliceId: sp.id, records: [rec] };
+  return { walletId: host.id, channelId: ch.id, spliceId: sp.id, walletIds: wids, records: made };
+}
+
+// --- Share weights: how much of a wallet's balance sits in some channels ---
+
+// Net own contribution (msat) of each wallet to each channel up to `date`:
+// opens and splices in, less splices out and fees taken in Lightning.
+// 'walletId\u0001channelId' -> BigInt.
+function lnContributions(st, date) {
+  var out = dict();
+  (st.trades || []).forEach(function (t) {
+    if (!t || !t.channel || (date && t.date > date)) return;
+    var a = t.channel.action;
+    if (a !== 'open' && a !== 'splice-in' && a !== 'splice-out' && a !== 'fee') return;
+    var w = t.channel.walletId;
+    var v = lightningTradeDeltas(t).get(w) || 0n;
+    var key = w + '\u0001' + t.channel.channelId;
+    out[key] = (out[key] || 0n) + v;
+  });
+  return out;
+}
+
+function lnOpenOn(ch, date) {
+  return ch.openedAt <= date && (!ch.close || ch.close.at >= date);
+}
+
+// Weight of each wallet for splitting an amount that belongs to the
+// channels `inSet(channel)` picks, on `date` (msat BigInt): the wallet's
+// balance, scaled down by the part of its contributions that sits in those
+// channels when it also owns shares of other open channels.
+function lightningShareWeights(st, walletIds, inSet, date) {
+  var contrib = lnContributions(st, date);
+  return (walletIds || []).map(function (wid) {
+    var w = accountById(st, wid);
+    if (!w) return 0n;
+    var bal = lightningBalanceAt(st.trades, wid, date);
+    if (bal <= 0n) return 0n;
+    var open = lightningWalletChannels(st, w).filter(function (e) { return lnOpenOn(e.channel, date) && e.since <= date; });
+    if (!open.length) return bal;
+    var inC = 0n, allC = 0n, nIn = 0;
+    open.forEach(function (e) {
+      var c = contrib[wid + '\u0001' + e.channel.id] || 0n;
+      if (c < 0n) c = 0n;
+      allC += c;
+      if (inSet(e.channel)) { inC += c; nIn++; }
+    });
+    if (allC > 0n) return bal * inC / allC;
+    return bal * BigInt(nIn) / BigInt(open.length);
+  });
+}
+
+// Default close split of a channel: [{ walletId, leaves, arrives (msat),
+// destId (the wallet's on-chain account) }], by each owner's share.
+function lightningCloseDefaults(st, channelId, date, leaves, arrives) {
+  var found = lightningFindChannel(st, channelId);
+  if (!found) return [];
+  var ids = lightningChannelWalletIds(st, found.wallet.id, channelId);
+  var day = date || todayStr();
+  var weights = lightningShareWeights(st, ids, function (c) { return c.id === channelId; }, day);
+  var lp = lightningSplit(leaves || 0n, weights, lnUnitFor(leaves || 0n));
+  var ap = lightningSplit(arrives || 0n, weights, 1000n);
+  return ids.map(function (id, i) {
+    var w = accountById(st, id);
+    return { walletId: id, weight: weights[i], leaves: lp[i], arrives: ap[i], destId: w && w.lightning ? w.lightning.parentId : '' };
+  });
 }
 
 // Close a channel (or change its close). input: { channelId, date, kind:
-//   'coop'|'force', by: 'self'|'peer', availableAt?, leavesSats (msat
-//   allowed), arrivesSats (whole sats), destId (on-chain account), txid?, note }
+//   'coop'|'force', by: 'self'|'peer', availableAt?, txid?, note,
+//   lines: [{ walletId, leavesSats (msat allowed), arrivesSats (whole
+//   sats), destId (on-chain account) }] }
+// Without `lines`: totals leavesSats / arrivesSats; a channel with one
+// owner sends them to destId, a shared one splits them by share, each part
+// back to its wallet's own account.
 function lnCloseChannelImpl(st, input) {
   input = input || {};
   var found = lightningFindChannel(st, input.channelId);
   if (!found) return { error: 'Pick the channel that closed.' };
-  var wallet = found.wallet;
+  var host = found.wallet;
   var ch = found.channel;
   if (ch.close && !input.editing) return { error: 'That channel is already closed.' };
   if (!lnValidDate(input.date)) return { error: 'Enter a valid date (not in the future).' };
@@ -485,50 +758,85 @@ function lnCloseChannelImpl(st, input) {
   var avail = lnUnits(input.availableAt);
   if (avail && input.kind !== 'force') avail = '';
   if (avail && (!isValidDateStr(avail) || avail < input.date)) return { error: 'The funds unlock on or after the close date.' };
-  var leaves = lnSatsMsat(input.leavesSats, true);
-  var arrives = lnSatsMsat(input.arrivesSats, true);
-  if (leaves === null || arrives === null) return { error: 'Enter amounts in sats (up to 3 decimals for what leaves Lightning).' };
-  if (arrives % 1000n !== 0n) return { error: 'What arrives on-chain is whole sats.' };
-  var dest = lnOnchainBtc(st, input.destId);
-  if (arrives > 0n && !dest) return { error: 'Pick the on-chain BTC account the sats came back to.' };
   var txid = lnUnits(input.txid).toLowerCase();
   if (txid && !isLightningTxid(txid)) return { error: 'A transaction id is 64 hexadecimal characters.' };
   var note = lnUnits(input.note);
+  var owners = lightningChannelWalletIds(st, host.id, ch.id);
+  var lines = [];
+  if (Array.isArray(input.lines)) {
+    if (input.lines.length > LN_MAX_LINES) return { error: 'At most ' + LN_MAX_LINES + ' wallets per event.' };
+    var seen = dict();
+    for (var i = 0; i < input.lines.length; i++) {
+      var r = input.lines[i] || {};
+      var wid = lnUnits(r.walletId);
+      if (owners.indexOf(wid) === -1) return { error: 'Pick a wallet that owns a share of this channel.' };
+      if (seen[wid]) return { error: 'Each wallet goes on one line.' };
+      seen[wid] = true;
+      var lv = lnSatsMsat(r.leavesSats, true);
+      var ar = lnSatsMsat(r.arrivesSats, true);
+      if (lv === null || ar === null) return { error: 'Enter amounts in sats (up to 3 decimals for what leaves Lightning).' };
+      lines.push({ walletId: wid, leaves: lv, arrives: ar, destId: lnUnits(r.destId) });
+    }
+  } else {
+    var leaves = lnSatsMsat(input.leavesSats, true);
+    var arrives = lnSatsMsat(input.arrivesSats, true);
+    if (leaves === null || arrives === null) return { error: 'Enter amounts in sats (up to 3 decimals for what leaves Lightning).' };
+    if (arrives % 1000n !== 0n) return { error: 'What arrives on-chain is whole sats.' };
+    if (owners.length === 1) {
+      lines.push({ walletId: host.id, leaves: leaves, arrives: arrives, destId: lnUnits(input.destId) });
+    } else {
+      lightningCloseDefaults(st, ch.id, input.date, leaves, arrives).forEach(function (d) {
+        lines.push({ walletId: d.walletId, leaves: d.leaves, arrives: d.arrives, destId: d.destId });
+      });
+    }
+  }
+  var dests = [];
+  for (var j = 0; j < lines.length; j++) {
+    var l = lines[j];
+    if (l.arrives % 1000n !== 0n) return { error: 'What arrives on-chain is whole sats.' };
+    l.dest = lnOnchainBtc(st, l.destId);
+    if (l.arrives > 0n && !l.dest) return { error: 'Pick the on-chain BTC account the sats came back to.' };
+    if (l.dest) dests.push(l.dest.id);
+  }
   var pos = input.editing ? lnRemoveRecords(st, function (c) { return c.channelId === ch.id && (c.action === 'close' || c.action === 'close-surplus'); }) : -1;
   ch.close = { at: input.date, kind: input.kind, by: input.by };
   if (avail) ch.close.availableAt = avail;
   if (txid) ch.close.txid = txid;
-  var link = { walletId: wallet.id, channelId: ch.id, action: 'close' };
   var made = [];
-  if (leaves > 0n && arrives === 0n) {
-    made.push(lnExpense(st, wallet.id, leaves, input.date, note || 'Channel closed — nothing came back', link));
-  } else if (arrives > 0n && arrives <= leaves) {
-    made.push(lnTransfer(st, wallet.id, dest.id, leaves, leaves - arrives, input.date, note, link, txid));
-  } else if (arrives > leaves) {
-    // Whole sats only on-chain: the channel's sub-sat part is trimmed, the
-    // rest of what came back is income.
-    var wholeLeaves = leaves - (leaves % 1000n);
-    if (leaves > 0n && wholeLeaves > 0n) made.push(lnTransfer(st, wallet.id, dest.id, leaves, leaves - wholeLeaves, input.date, note, link, txid));
-    else if (leaves > 0n) made.push(lnExpense(st, wallet.id, leaves, input.date, 'Channel close — sub-sat remainder', link));
-    made.push(lnIncome(st, dest.id, arrives - wholeLeaves, input.date, 'Channel close — more came back than the channel held',
-      { walletId: wallet.id, channelId: ch.id, action: 'close-surplus' }));
-  }
+  lines.forEach(function (ln) {
+    var w = ln.walletId;
+    var link = { walletId: w, channelId: ch.id, action: 'close' };
+    if (ln.leaves > 0n && ln.arrives === 0n) {
+      made.push(lnExpense(st, w, ln.leaves, input.date, note || 'Channel closed — nothing came back', link));
+    } else if (ln.arrives > 0n && ln.arrives <= ln.leaves) {
+      made.push(lnTransfer(st, w, ln.dest.id, ln.leaves, ln.leaves - ln.arrives, input.date, note, link, txid));
+    } else if (ln.arrives > ln.leaves) {
+      // Whole sats only on-chain: the share's sub-sat part is trimmed, the
+      // rest of what came back is income.
+      var wholeLeaves = ln.leaves - (ln.leaves % 1000n);
+      if (ln.leaves > 0n && wholeLeaves > 0n) made.push(lnTransfer(st, w, ln.dest.id, ln.leaves, ln.leaves - wholeLeaves, input.date, note, link, txid));
+      else if (ln.leaves > 0n) made.push(lnExpense(st, w, ln.leaves, input.date, 'Channel close — sub-sat remainder', link));
+      made.push(lnIncome(st, ln.dest.id, ln.arrives - wholeLeaves, input.date, 'Channel close — more came back than the channel held',
+        { walletId: w, channelId: ch.id, action: 'close-surplus' }));
+    }
+  });
   lnInsertRecords(st, made, pos);
-  var err = lightningCheck(st, [wallet.id].concat(dest ? [dest.id] : []), made);
+  var err = lightningCheck(st, lnUnion(owners, dests), made);
   if (err) return { error: err };
-  return { walletId: wallet.id, channelId: ch.id, records: made };
+  return { walletId: host.id, channelId: ch.id, walletIds: owners, records: made };
 }
 
 // Undo one channel event. 'close' reopens the channel; a splice goes only
 // when nothing follows it; 'open' removes the channel and is refused while
-// splices or a close exist. A wallet left with no channel and no record
-// that this open created goes too.
+// splices or a close exist. Wallets left with no channel and no record
+// (ones a channel event created) go too.
 function lnDeleteEventImpl(st, channelId, action, spliceId) {
   var found = lightningFindChannel(st, channelId);
   if (!found) return { error: 'That channel no longer exists.' };
   var wallet = found.wallet;
   var ch = found.channel;
-  var touched = [wallet.id];
+  var owners = lightningChannelWalletIds(st, wallet.id, ch.id);
+  var touched = owners.slice();
   function collect(pred) {
     (st.trades || []).forEach(function (t) {
       if (t && t.channel && t.channel.channelId === ch.id && pred(t.channel)) {
@@ -536,6 +844,7 @@ function lnDeleteEventImpl(st, channelId, action, spliceId) {
       }
     });
   }
+  var dropped = [];
   if (action === 'close') {
     if (!ch.close) return { error: 'That channel is not closed.' };
     var pred = function (c) { return c.action === 'close' || c.action === 'close-surplus'; };
@@ -553,22 +862,21 @@ function lnDeleteEventImpl(st, channelId, action, spliceId) {
     lnRemoveRecords(st, function (c) { return c.channelId === ch.id && sp(c); });
     list.splice(idx, 1);
     if (!list.length) delete ch.splices;
+    dropped = lnDropEmptyWallets(st, owners.filter(function (id) { return id !== wallet.id; }));
   } else if (action === 'open' || action === 'fee') {
     if (ch.close || (Array.isArray(ch.splices) && ch.splices.length)) return { error: 'Delete the later events of this channel first (its close or splices).' };
     collect(function () { return true; });
     lnRemoveRecords(st, function (c) { return c.channelId === ch.id; });
     wallet.lightning.channels = lightningChannels(wallet).filter(function (c) { return c.id !== ch.id; });
-    var hasRecords = (st.trades || []).some(function (t) { var o = dict(); o[wallet.id] = true; return lnTouches(t, o); });
-    if (!wallet.lightning.channels.length && !wallet.lightning.custodial && !hasRecords) {
-      st.accounts = st.accounts.filter(function (a) { return a.id !== wallet.id; });
-      return { walletDeleted: true, walletId: wallet.id };
-    }
+    dropped = lnDropEmptyWallets(st, owners);
   } else {
     return { error: 'Unknown channel event.' };
   }
-  var err = lightningCheck(st, touched, []);
+  var err = lightningCheck(st, touched.filter(function (id) { return dropped.indexOf(id) === -1; }), []);
   if (err) return { error: err.replace(/^Not enough in/, 'Removing this would leave too little in') };
-  return { walletId: wallet.id, channelId: ch.id };
+  var res = { walletId: wallet.id, channelId: ch.id, droppedWalletIds: dropped };
+  if (dropped.indexOf(wallet.id) !== -1) res.walletDeleted = true;
+  return res;
 }
 
 // Archive a wallet whose balance is zero (custodial wallets, or any wallet
@@ -578,7 +886,7 @@ function lnArchiveWalletImpl(st, walletId, date) {
   if (!w || !isLightningAccount(w)) return { error: 'That is not a Lightning wallet.' };
   if (!date) { delete w.lightning.archivedAt; return { walletId: w.id }; }
   if (!lnValidDate(date)) return { error: 'Enter a valid date (not in the future).' };
-  var open = lightningChannels(w).filter(function (c) { return !c.close; });
+  var open = lightningWalletChannels(st, w).filter(function (e) { return !e.channel.close; });
   if (open.length) return { error: 'Close its open channels first.' };
   if (lightningBalanceAt(st.trades, w.id, null) !== 0n) return { error: 'Only an empty wallet can be archived — move its sats out first.' };
   w.lightning.archivedAt = date;
@@ -589,19 +897,22 @@ function lnArchiveWalletImpl(st, walletId, date) {
 
 // What a channel's linked records add up to, in msat: own contribution
 // (opens and splices in, net of on-chain fees), taken out (splices out),
-// fees taken in Lightning, what left at close and what came back.
+// fees taken in Lightning, what left at close and what came back. With
+// `wallet`, that wallet's share only; with null, every owner's.
 function lightningChannelFlows(st, wallet, ch) {
   var f = { contributed: 0n, splicedOut: 0n, lnFees: 0n, closeLeft: 0n, closeArrived: 0n };
   lightningChannelRecords(st.trades, ch.id).forEach(function (t) {
+    var wid = t.channel.walletId;
+    if (wallet && wid !== wallet.id) return;
     var d = lightningTradeDeltas(t);
-    var w = d.get(wallet.id) || 0n;
+    var w = d.get(wid) || 0n;
     var a = t.channel.action;
     if (a === 'open' || a === 'splice-in') f.contributed += w;
     else if (a === 'splice-out') f.splicedOut += -w;
     else if (a === 'fee') f.lnFees += -w;
     else if (a === 'close') {
       f.closeLeft += -w;
-      d.forEach(function (v, acc) { if (acc !== wallet.id && v > 0n) f.closeArrived += v; });
+      d.forEach(function (v, acc) { if (acc !== wid && v > 0n) f.closeArrived += v; });
     } else if (a === 'close-surplus') {
       d.forEach(function (v) { if (v > 0n) f.closeArrived += v; });
     }
@@ -609,18 +920,29 @@ function lightningChannelFlows(st, wallet, ch) {
   return f;
 }
 
-// Channel size as far as the records know: own contribution net of splices
-// out, plus what the peer put in.
+// Channel size as far as the records know: every owner's contribution net
+// of splices out, plus what the peer put in.
 function lightningChannelCapacity(st, wallet, ch) {
-  var f = lightningChannelFlows(st, wallet, ch);
+  var f = lightningChannelFlows(st, null, ch);
   var peer = lnPresent(ch.peerAmount) ? (exactScaledOf(ch.peerAmount, LIGHTNING_DECIMALS) || 0n) : 0n;
   var cap = f.contributed - f.splicedOut + peer;
   return cap > 0n ? cap : 0n;
 }
 
+// Each owner's part of a channel: [{ walletId, contributed (msat put in,
+// less splices out and fees taken in Lightning, never below 0) }], host
+// first.
+function lightningChannelShares(st, hostId, ch) {
+  return lightningChannelWalletIds(st, hostId, ch.id).map(function (id) {
+    var f = lightningChannelFlows(st, { id: id }, ch);
+    var net = f.contributed - f.splicedOut - f.lnFees;
+    return { walletId: id, contributed: net > 0n ? net : 0n };
+  });
+}
+
 // Force-closed channels whose funds are still time-locked, for the
-// Lightning section of the receiving account and of the wallet's parent:
-// [{ wallet, channel, destId, amount (msat), availableAt }].
+// Lightning section of the receiving account and of each share's own
+// account: [{ wallet, channel, destId, amount (msat), availableAt }].
 function lightningLockedCloses(st, accountIds, asOf) {
   var ids = dict();
   (accountIds || []).forEach(function (id) { ids[id] = true; });
@@ -629,14 +951,124 @@ function lightningLockedCloses(st, accountIds, asOf) {
     if (lightningChannelStatus(e.channel, asOf) !== 'closing') return;
     lightningChannelRecords(st.trades, e.channel.id).forEach(function (t) {
       if (t.channel.action !== 'close' && t.channel.action !== 'close-surplus') return;
+      var share = accountById(st, t.channel.walletId);
+      var shareParent = share && share.lightning ? share.lightning.parentId : '';
       lightningTradeDeltas(t).forEach(function (v, acc) {
-        // Shown on the receiving account and on the wallet's own parent.
-        if (acc === e.wallet.id || v <= 0n || !(ids[acc] || ids[e.wallet.lightning.parentId])) return;
-        out.push({ wallet: e.wallet, channel: e.channel, destId: acc, amount: v, availableAt: e.channel.close.availableAt });
+        if (acc === t.channel.walletId || v <= 0n || !(ids[acc] || ids[shareParent])) return;
+        out.push({ wallet: share || e.wallet, channel: e.channel, destId: acc, amount: v, availableAt: e.channel.close.availableAt });
       });
     });
   });
   return out;
+}
+
+// --- Node shares: routing income and rebalancing fees ---
+
+// Wallets owning a share of a channel on `node` that is open on `date`.
+function lightningNodeWalletIds(st, node, date) {
+  var want = String(node || '').trim();
+  var out = [];
+  lightningAllChannels(st).forEach(function (e) {
+    if (lightningNodeOf(e.channel) !== want || !lnOpenOn(e.channel, date)) return;
+    lightningChannelWalletIds(st, e.wallet.id, e.channel.id).forEach(function (id) {
+      if (out.indexOf(id) === -1) out.push(id);
+    });
+  });
+  return out;
+}
+
+// Default split of a node amount (msat): [{ walletId, weight, amount }].
+function lightningNodeDefaults(st, node, date, total) {
+  var want = String(node || '').trim();
+  var ids = lightningNodeWalletIds(st, want, date);
+  var weights = lightningShareWeights(st, ids, function (c) { return lightningNodeOf(c) === want; }, date);
+  var parts = lightningSplit(total || 0n, weights, lnUnitFor(total || 0n));
+  return ids.map(function (id, i) { return { walletId: id, weight: weights[i], amount: parts[i] }; });
+}
+
+// Records of one node entry (routing income / rebalancing fee), by group id.
+function lightningNodeGroupRecords(trades, groupId) {
+  return (trades || []).filter(function (t) { return t && t.lnGroup && t.lnGroup.id === groupId; });
+}
+
+// Record (or, with input.groupId, change) a node's routing income or
+// rebalancing fee. input: { groupId?, kind: 'routing'|'rebalance', node,
+//   date, from?, to?, totalSats, lines?: [{ walletId, amountSats }], note }
+// Without `lines` the total splits by share over the wallets owning the
+// node's channels open on that date. Routing shares are income, rebalancing
+// shares expenses, in each wallet (msat allowed).
+function lnNodeRecordImpl(st, input) {
+  input = input || {};
+  if (LN_GROUP_KINDS.indexOf(input.kind) === -1) return { error: 'Choose routing income or rebalancing fee.' };
+  if (!lnValidDate(input.date)) return { error: 'Enter a valid date (not in the future).' };
+  var from = lnUnits(input.from), to = lnUnits(input.to);
+  if ((from && !isValidDateStr(from)) || (to && !isValidDateStr(to))) return { error: 'The period needs valid dates.' };
+  if (from && to && from > to) return { error: 'The period ends after it starts.' };
+  var node = lnUnits(input.node);
+  if (node.length > LN_NODE_MAX) return { error: 'Keep the node name under ' + LN_NODE_MAX + ' characters.' };
+  var note = lnUnits(input.note);
+  var pos = -1;
+  var before = [];
+  var gid = input.groupId || uid();
+  if (input.groupId) {
+    var old = lightningNodeGroupRecords(st.trades, input.groupId);
+    if (!old.length) return { error: 'That entry no longer exists.' };
+    before = old.map(function (t) { return t.accountId; });
+    var kept = [];
+    (st.trades || []).forEach(function (t) {
+      if (t && t.lnGroup && t.lnGroup.id === input.groupId) { if (pos === -1) pos = kept.length; return; }
+      kept.push(t);
+    });
+    st.trades = kept;
+  }
+  var parts = [];
+  if (Array.isArray(input.lines)) {
+    if (input.lines.length > LN_MAX_LINES * 5) return { error: 'Too many wallets in one entry.' };
+    var seen = dict();
+    for (var i = 0; i < input.lines.length; i++) {
+      var r = input.lines[i] || {};
+      var wid = lnUnits(r.walletId);
+      var w = accountById(st, wid);
+      if (!w || !isLightningAccount(w)) return { error: 'Pick a Lightning wallet for every share.' };
+      if (seen[wid]) return { error: w.name + ' is listed twice.' };
+      seen[wid] = true;
+      var amt = lnSatsMsat(r.amountSats, true);
+      if (amt === null) return { error: 'Enter amounts in sats (up to 3 decimals for millisats).' };
+      if (amt > 0n) parts.push({ walletId: wid, amount: amt });
+    }
+  } else {
+    var total = lnSatsMsat(input.totalSats, false);
+    if (total === null) return { error: 'Enter the total in sats (up to 3 decimals for millisats).' };
+    var defs = lightningNodeDefaults(st, node, input.date, total);
+    if (!defs.length) return { error: 'No channel' + (node ? ' on ' + node : ' without a node name') + ' was open on that date.' };
+    defs.forEach(function (d) { if (d.amount > 0n) parts.push({ walletId: d.walletId, amount: d.amount }); });
+  }
+  if (!parts.length) return { error: 'Enter how many sats ' + (input.kind === 'routing' ? 'the node earned.' : 'rebalancing cost.') };
+  var group = { id: gid, kind: input.kind, node: node };
+  if (from) group.from = from;
+  if (to) group.to = to;
+  var label = (input.kind === 'routing' ? 'Routing income' : 'Rebalancing fee') + (node ? ' · ' + node : '');
+  var made = parts.map(function (p) {
+    var rec = input.kind === 'routing'
+      ? lnBaseRecord(st, 'income', p.walletId, input.date, note || label)
+      : lnBaseRecord(st, 'expense', p.walletId, input.date, note || label);
+    rec.qty = lnBtc(p.amount);
+    rec.lnGroup = JSON.parse(JSON.stringify(group));
+    return rec;
+  });
+  lnInsertRecords(st, made, pos);
+  var err = lightningCheck(st, lnUnion(before, parts.map(function (p) { return p.walletId; })), made);
+  if (err) return { error: err };
+  return { groupId: gid, records: made };
+}
+
+function lnDeleteNodeRecordImpl(st, groupId) {
+  var old = lightningNodeGroupRecords(st.trades, groupId);
+  if (!old.length) return { error: 'That entry no longer exists.' };
+  st.trades = (st.trades || []).filter(function (t) { return !(t && t.lnGroup && t.lnGroup.id === groupId); });
+  var err = lightningCheck(st, old.map(function (t) { return t.accountId; }), []);
+  if (err) return { error: err.replace(/^Not enough in/, 'Removing this would leave too little in') };
+  return { groupId: groupId };
 }
 
 // Every operation is atomic: on an error the state is put back exactly as
@@ -659,6 +1091,8 @@ function lightningSpliceChannel(st, input) { return lnAtomic(st, function () { r
 function lightningCloseChannel(st, input) { return lnAtomic(st, function () { return lnCloseChannelImpl(st, input); }); }
 function lightningDeleteEvent(st, channelId, action, spliceId) { return lnAtomic(st, function () { return lnDeleteEventImpl(st, channelId, action, spliceId); }); }
 function lightningArchiveWallet(st, walletId, date) { return lnAtomic(st, function () { return lnArchiveWalletImpl(st, walletId, date); }); }
+function lightningNodeRecord(st, input) { return lnAtomic(st, function () { return lnNodeRecordImpl(st, input); }); }
+function lightningDeleteNodeRecord(st, groupId) { return lnAtomic(st, function () { return lnDeleteNodeRecordImpl(st, groupId); }); }
 
 // A record saved through the regular record form (a payment in a wallet, a
 // transfer into or out of one): the Lightning guardrails for it. Null when
@@ -700,5 +1134,26 @@ function lightningAccountDeleteBlock(st, ids) {
         ' (' + fmtDateDmy(t.date) + '). Edit or delete that channel event first.';
     }
   }
+  // A shared channel would lose some of its owners and keep others.
+  var all = lightningAllChannels(st);
+  for (var c = 0; c < all.length; c++) {
+    var owners = lightningChannelWalletIds(st, all[c].wallet.id, all[c].channel.id);
+    var going = owners.filter(function (id) { return deleting[id]; });
+    var staying = owners.filter(function (id) { return !deleting[id]; });
+    if (!going.length || !staying.length) continue;
+    var g = accountById(st, going[0]);
+    var k2 = accountById(st, staying[0]);
+    return (g ? g.name : 'A Lightning wallet') + ' shares the channel ' + lnChannelLabel(all[c].channel) + ' with ' + (k2 ? k2.name : 'another wallet') +
+      '. Edit that channel’s open (or delete the channel) first.';
+  }
   return null;
+}
+
+// Plain-text channel name for messages (the views have their own).
+function lnChannelLabel(ch) {
+  if (ch.peer) return ch.peer;
+  var cur = lightningChannelCurrentIds(ch);
+  if (cur.scid) return cur.scid;
+  if (cur.fundingTxid) return String(cur.fundingTxid).slice(0, 8) + '…';
+  return '';
 }

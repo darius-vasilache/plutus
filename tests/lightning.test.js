@@ -319,11 +319,11 @@ assert.equal(bal(st, W), sats(1001000) - 1234567n, 'the batch channel added 1000
 
 // Splice in from cold storage, splice out paid to someone.
 st.trades.push({ id: 'coldbuy', type: 'buy', symbol: 'BTC', qty: 0.5, total: 20000, currency: 'EUR', date: '2026-01-02', accountId: 'cold', fee: 0, feeCurrency: 'EUR' });
-r = C.lightningSpliceChannel(st, { channelId: CH, date: '2026-03-01', direction: 'in', amountSats: '500000', onchainFeeSats: '700', accountId: 'cold', fundingTxid: TX2, fundingVout: '0' });
+r = C.lightningSpliceChannel(st, { channelId: CH, date: '2026-03-01', direction: 'in', amountSats: '500000', onchainFeeSats: '700', accountId: 'btc', fundingTxid: TX2, fundingVout: '0' });
 assert.equal(r.error, undefined, r.error);
 const SP1 = r.spliceId;
-assert.equal(bal(st, W), sats(1501000) - 1234567n);
-assert.equal(bal(st, 'cold'), sats(50000000 - 500700));
+assert.equal(bal(st, W), sats(1501000) - 1234567n, 'the host account splices into its own wallet');
+assert.equal(bal(st, 'btc'), sats(100000000 - 1001500 - 1000 - 500700));
 r = C.lightningSpliceChannel(st, { channelId: CH, date: '2026-03-05', direction: 'out', amountSats: '100000', onchainFeeSats: '300', accountId: '', payee: 'Bob' });
 assert.equal(r.error, undefined, r.error);
 const SP2 = r.spliceId;
@@ -342,7 +342,7 @@ assert.equal(C.lightningChannelCapacity(st, wa, chNow), sats(1500000 - 100300));
 const leaves = C.btcToSatsText(C.exactToStringTrim(bal(st, W), 11)); // all of it (the batch channel holds 1000 sats too)
 r = C.lightningCloseChannel(st, { channelId: CH, date: '2026-04-01', kind: 'coop', by: 'self', leavesSats: '1398465.433', arrivesSats: '1397800', destId: 'cold', txid: 'c'.repeat(64) });
 assert.equal(r.error, undefined, r.error);
-assert.equal(bal(st, 'cold'), sats(50000000 - 500700 + 1397800));
+assert.equal(bal(st, 'cold'), sats(50000000 + 1397800));
 const closeRec = st.trades.find(t => t.channel && t.channel.action === 'close');
 assert.equal(closeRec.networkFee, C.satsToBtc('665.433'), 'close cost = what left - what arrived');
 assert.equal(bal(st, W), sats(1000), 'the batch channel keeps its sats');
@@ -512,9 +512,245 @@ assert.equal(d.get('b'), 1000000n);
   s12.trades.push({ id: 'cb', type: 'buy', symbol: 'BTC', qty: 0.1, total: 1, currency: 'EUR', date: '2026-01-02', accountId: 'cold' });
   const o12 = C.lightningOpenChannel(s12, { parentId: 'btc', sourceId: 'cold', funder: 'self', date: '2026-02-01', amountSats: '10000', fundingTxid: TX });
   assert.equal(o12.error, undefined, o12.error);
-  assert.match(String(C.lightningAccountDeleteBlock(s12, ['cold'])), /cold holds records of a Lightning channel in Lightning/);
-  assert.equal(C.lightningAccountDeleteBlock(s12, C.expandDeleteIds(s12, ['btc']).concat(['cold'])), null, 'deleting the wallet too is fine');
+  assert.equal(s12.accounts.find(a => a.id === o12.walletId).lightning.parentId, 'cold', 'the share lands in the funding account’s own wallet');
+  assert.equal(C.lightningAccountDeleteBlock(s12, C.expandDeleteIds(s12, ['cold'])), null, 'deleting the account takes its wallet and channel');
+  // A wallet of another account funded from cold (picked explicitly).
+  const node12 = C.lightningCreateWallet(s12, 'btc', 'Node', false);
+  const o12b = C.lightningOpenChannel(s12, { parentId: 'btc', funder: 'self', date: '2026-02-02', fundingTxid: TX2,
+    lines: [{ accountId: 'cold', walletId: node12.id, amountSats: '10000' }] });
+  assert.equal(o12b.error, undefined, o12b.error);
+  assert.match(String(C.lightningAccountDeleteBlock(s12, C.expandDeleteIds(s12, ['cold']))), /cold holds records of a Lightning channel in Node/);
+  assert.equal(C.lightningAccountDeleteBlock(s12, C.expandDeleteIds(s12, ['btc']).concat(C.expandDeleteIds(s12, ['cold']))), null, 'deleting the wallet too is fine');
   assert.equal(C.lightningAccountDeleteBlock(s12, ['eth']), null);
+}
+
+// --- Shared channels: one physical channel, several funding accounts ---
+{
+  const TX3 = 'c'.repeat(64), TX4 = 'd'.repeat(64), TX5 = 'e'.repeat(64);
+  const base = () => {
+    const s = freshState();
+    s.trades.push({ id: 'coldbuy', type: 'buy', symbol: 'BTC', qty: 0.005, total: 300, currency: 'EUR', date: '2026-01-02', accountId: 'cold', fee: 0, feeCurrency: 'EUR' });
+    return s;
+  };
+  const wOf = (s, parent) => s.accounts.filter(a => a.lightning && a.lightning.parentId === parent);
+  const lines = (a, b) => [{ accountId: 'btc', amountSats: a }, { accountId: 'cold', amountSats: b }];
+
+  // Bigger than cold's balance on its own: each account covers only its part.
+  let s = base();
+  let r = C.lightningOpenChannel(s, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX3, fundingVout: '0', peer: 'ACINQ', node: 'Home',
+    lines: lines('600000', '400000'), onchainFeeSats: '1500', lnFeeSats: '1000' });
+  assert.equal(r.error, undefined, r.error);
+  const SH = r.channelId;
+  const WA = wOf(s, 'btc')[0], WB = wOf(s, 'cold')[0];
+  assert.equal(WA.name, 'Lightning');
+  assert.equal(WB.name, 'cold Lightning', 'the second account gets its own wallet');
+  assert.equal(r.walletId, WA.id, 'the first funding wallet hosts the channel');
+  assert.deepEqual(J(r.walletIds), [WA.id, WB.id]);
+  assert.equal(WB.lightning.channels.length, 0, 'members hold no channel entry');
+  assert.equal(WA.lightning.channels[0].node, 'Home');
+  assert.equal(bal(s, WA.id), sats(600000 - 600), 'A: its part, less its share of the Lightning fee');
+  assert.equal(bal(s, WB.id), sats(400000 - 400));
+  assert.equal(bal(s, 'btc'), sats(100000000 - 600000 - 900), 'A pays 60% of the on-chain fee');
+  assert.equal(bal(s, 'cold'), sats(500000 - 400000 - 600));
+  const opens = s.trades.filter(t => t.channel && t.channel.channelId === SH && t.channel.action === 'open');
+  assert.equal(opens.length, 2);
+  assert.ok(opens.every(t => t.txid === TX3), 'both parts carry the funding txid');
+  assert.equal(C.lightningChannelCapacity(s, WA, WA.lightning.channels[0]), sats(1000000));
+  assert.deepEqual(J(C.lightningChannelShares(s, WA.id, WA.lightning.channels[0]).map(x => [x.walletId, String(x.contributed)])),
+    [[WA.id, String(sats(600000 - 600))], [WB.id, String(sats(400000 - 400))]]);
+  assert.equal(C.lightningWalletStartDate(WB, s), '2026-02-01');
+  assert.equal(C.lightningWalletStatus(WB, '2026-03-01', s), 'active');
+
+  // Spending stays within each account's own share.
+  const pay = (acc, satsTxt, date) => ({ id: 'p' + Math.random(), type: 'expense', symbol: 'BTC', qty: C.satsToBtc(satsTxt), total: 0, currency: 'EUR', fee: 0, feeCurrency: 'EUR', date: date || '2026-02-05', accountId: acc });
+  assert.equal(C.lightningDraftError(s, pay(WB.id, '399600')), null, 'B can spend all of its share');
+  assert.match(String(C.lightningDraftError(s, pay(WB.id, '399600.001'))), /Not enough in cold Lightning/, 'but not one msat more, even though the channel holds more');
+  assert.match(String(C.lightningDraftError(s, pay(WB.id, '1', '2026-01-20'))), /before its first channel opened/);
+
+  // Line errors.
+  for (const [inp, re] of [
+    [{ lines: lines('600000', '600000') }, /Not enough in cold/],
+    [{ lines: [{ accountId: 'cold', amountSats: '1000' }, { accountId: 'cold', amountSats: '1000' }] }, /listed twice/],
+    [{ lines: [{ accountId: 'eth', amountSats: '1000' }] }, /on-chain BTC account/],
+    [{ lines: [{ accountId: 'btc', amountSats: '0' }] }, /how many sats btc put in/],
+    [{ lines: [] }, /Add the on-chain account/],
+    [{ funder: 'peer', peerAmountSats: '100', lines: lines('1', '1') }, /moves nothing/],
+    [{ lines: lines('1000', '1000'), node: 'n'.repeat(81) }, /node name/]
+  ]) {
+    const res = C.lightningOpenChannel(base(), Object.assign({ parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX4 }, inp));
+    assert.match(String(res.error), re, JSON.stringify(inp));
+  }
+
+  {
+    const sw = base();
+    const one = C.lightningCreateWallet(sw, 'btc', 'One', false);
+    assert.match(String(C.lightningOpenChannel(sw, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX4,
+      lines: [{ accountId: 'btc', amountSats: '1000', walletId: one.id }, { accountId: 'cold', amountSats: '1000', walletId: one.id }] }).error), /gets two parts/);
+    const cust = C.lightningCreateWallet(sw, 'cold', 'WoS', true);
+    assert.match(String(C.lightningOpenChannel(sw, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX4,
+      lines: [{ accountId: 'cold', amountSats: '1000', walletId: cust.id }] }).error), /custodial/);
+  }
+
+  // Manual fee split.
+  let sm = base();
+  r = C.lightningOpenChannel(sm, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX4, feeSplit: 'manual',
+    lines: [{ accountId: 'btc', amountSats: '600000', feeSats: '1500', lnFeeSats: '10.5' }, { accountId: 'cold', amountSats: '400000' }] });
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(bal(sm, 'cold'), sats(500000 - 400000), 'the manual split charged cold nothing');
+  assert.equal(bal(sm, wOf(sm, 'btc')[0].id), sats(600000) - 10500n);
+  assert.match(String(C.lightningOpenChannel(base(), { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX4, feeSplit: 'manual',
+    lines: [{ accountId: 'btc', amountSats: '1000', feeSats: '1.5' }] }).error), /whole sats/);
+
+  // Splice in from cold: into cold's existing share; splice out from it.
+  r = C.lightningSpliceChannel(s, { channelId: SH, date: '2026-03-01', direction: 'in', fundingTxid: TX4, fundingVout: '0',
+    lines: [{ accountId: 'cold', amountSats: '50000' }], onchainFeeSats: '500' });
+  assert.equal(r.error, undefined, r.error);
+  assert.deepEqual(J(r.walletIds), [WB.id], 'the splice lands in cold’s own wallet');
+  assert.equal(bal(s, WB.id), sats(449600));
+  const SPI = r.spliceId;
+  r = C.lightningSpliceChannel(s, { channelId: SH, date: '2026-03-05', direction: 'out', onchainFeeSats: '300',
+    lines: [{ walletId: WB.id, accountId: 'cold', amountSats: '20000' }, { walletId: WA.id, accountId: '', amountSats: '30000' }], payee: 'Shop' });
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(bal(s, WB.id), sats(449600 - 20000 - 120), 'the fee splits by the amounts moved');
+  assert.equal(bal(s, WA.id), sats(599400 - 30000 - 180));
+  assert.equal(s.trades.filter(t => t.channel && t.channel.spliceId === r.spliceId).length, 2);
+  assert.match(String(C.lightningSpliceChannel(JSON.parse(JSON.stringify(s)), { channelId: SH, date: '2026-03-06', direction: 'out',
+    lines: [{ walletId: 'btc', accountId: 'cold', amountSats: '1000' }] }).error), /owns a share/);
+  assert.match(String(C.lightningSpliceChannel(JSON.parse(JSON.stringify(s)), { channelId: SH, date: '2026-03-06', direction: 'out',
+    lines: [{ walletId: WB.id, accountId: 'cold', amountSats: '500000' }] }).error), /Not enough in cold Lightning/, 'a splice out never takes another account’s share');
+  const SPO = r.spliceId;
+
+  // Close with totals: split by share, each part back to its own account.
+  const sc = JSON.parse(JSON.stringify(s));
+  const leaveA = bal(sc, WA.id), leaveB = bal(sc, WB.id);
+  const defs = C.lightningCloseDefaults(sc, SH, '2026-04-01', leaveA + leaveB, 980000n * 1000n);
+  assert.deepEqual(J(defs.map(d => [d.walletId, d.destId])), [[WA.id, 'btc'], [WB.id, 'cold']]);
+  assert.equal(defs[0].leaves, leaveA, 'a wallet whose only channel this is: all of it leaves');
+  assert.equal(defs[1].leaves, leaveB);
+  assert.equal(defs[0].arrives + defs[1].arrives, 980000000n);
+  r = C.lightningCloseChannel(sc, { channelId: SH, date: '2026-04-01', kind: 'coop', by: 'self',
+    leavesSats: C.btcToSatsText(C.exactToStringTrim(leaveA + leaveB, 11)), arrivesSats: '980000' });
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(bal(sc, WA.id), 0n);
+  assert.equal(bal(sc, WB.id), 0n);
+  assert.equal(bal(sc, 'btc') + bal(sc, 'cold') - bal(s, 'btc') - bal(s, 'cold'), sats(980000), 'exactly what came back lands on-chain');
+  assert.equal(C.lightningWalletStatus(WB, '2026-04-02', sc), 'closed');
+  assert.equal(C.lightningWalletEndDate(sc.accounts.find(a => a.id === WB.id), sc), '2026-04-01');
+
+  // Close with explicit lines (force close: pending on both accounts).
+  const sf = JSON.parse(JSON.stringify(s));
+  r = C.lightningCloseChannel(sf, { channelId: SH, date: '2026-04-01', kind: 'force', by: 'peer', availableAt: '2026-04-10', lines: [
+    { walletId: WA.id, leavesSats: '569220', arrivesSats: '568000', destId: 'btc' },
+    { walletId: WB.id, leavesSats: '429480', arrivesSats: '429000', destId: 'cold' }] });
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(C.lightningLockedCloses(sf, ['cold'], '2026-04-05').map(l => String(l.amount)).join(), String(sats(429000)), 'cold sees its own pending part');
+  assert.equal(C.lightningLockedCloses(sf, ['btc'], '2026-04-05').length, 1);
+  assert.match(String(C.lightningCloseChannel(JSON.parse(JSON.stringify(s)), { channelId: SH, date: '2026-04-01', kind: 'coop', by: 'self',
+    lines: [{ walletId: WB.id, leavesSats: '500000', arrivesSats: '0' }] }).error), /Not enough in cold Lightning/);
+  assert.match(String(C.lightningCloseChannel(JSON.parse(JSON.stringify(s)), { channelId: SH, date: '2026-04-01', kind: 'coop', by: 'self',
+    lines: [{ walletId: 'btc', leavesSats: '1', arrivesSats: '0' }] }).error), /owns a share/);
+
+  // Deleting accounts: a shared channel never loses one owner alone.
+  assert.match(String(C.lightningAccountDeleteBlock(s, C.expandDeleteIds(s, ['cold']))), /cold Lightning shares the channel ACINQ with Lightning/);
+  assert.equal(C.lightningAccountDeleteBlock(s, C.expandDeleteIds(s, ['cold']).concat(C.expandDeleteIds(s, ['btc']))), null);
+
+  // Deleting the events: splices, then the open; both wallets go.
+  const sd = JSON.parse(JSON.stringify(s));
+  assert.equal(C.lightningDeleteEvent(sd, SH, 'splice', SPO).error, undefined);
+  assert.equal(C.lightningDeleteEvent(sd, SH, 'splice', SPI).error, undefined);
+  r = C.lightningDeleteEvent(sd, SH, 'open');
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(r.walletDeleted, true);
+  assert.deepEqual(J(r.droppedWalletIds).sort(), [WA.id, WB.id].sort());
+  assert.equal(wOf(sd, 'btc').length + wOf(sd, 'cold').length, 0);
+  assert.equal(bal(sd, 'cold'), sats(500000));
+
+  // The original problem: a wallet of one account funded from another.
+  // Editing the open's line moves the share (and the channel) home.
+  const sl = base();
+  const node = C.lightningCreateWallet(sl, 'btc', 'Node', false);
+  r = C.lightningOpenChannel(sl, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX5, lines: [{ accountId: 'cold', walletId: node.id, amountSats: '300000' }] });
+  assert.equal(r.error, undefined, r.error);
+  const LC = r.channelId;
+  assert.equal(bal(sl, node.id), sats(300000), 'cold’s sats sat in the btc account’s wallet');
+  r = C.lightningOpenChannel(sl, { parentId: 'cold', channelId: LC, funder: 'self', date: '2026-02-01', fundingTxid: TX5, lines: [{ accountId: 'cold', amountSats: '300000' }] });
+  assert.equal(r.error, undefined, r.error);
+  const home = wOf(sl, 'cold')[0];
+  assert.ok(home, 'cold got its own wallet');
+  assert.equal(r.walletId, home.id, 'the channel moved with the share');
+  assert.equal(home.lightning.channels[0].id, LC);
+  assert.equal(bal(sl, home.id), sats(300000));
+  assert.equal(sl.accounts.some(a => a.id === node.id), false, 'the emptied wallet went');
+  assert.deepEqual(J(r.droppedWalletIds), [node.id]);
+  // Not when the old wallet already spent those sats.
+  const sl2 = base();
+  const node2 = C.lightningCreateWallet(sl2, 'btc', 'Node', false);
+  r = C.lightningOpenChannel(sl2, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX5, lines: [{ accountId: 'cold', walletId: node2.id, amountSats: '300000' }] });
+  sl2.trades.push(pay(node2.id, '1000', '2026-02-03'));
+  r = C.lightningOpenChannel(sl2, { parentId: 'cold', channelId: r.channelId, funder: 'self', date: '2026-02-01', fundingTxid: TX5, lines: [{ accountId: 'cold', amountSats: '300000' }] });
+  assert.match(String(r.error), /Not enough in Node/);
+  assert.ok(sl2.accounts.some(a => a.id === node2.id), 'a refused edit changes nothing');
+  // Adding a second funder to an existing open.
+  const sa = base();
+  r = C.lightningOpenChannel(sa, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX5, lines: [{ accountId: 'btc', amountSats: '700000' }], onchainFeeSats: '1000' });
+  const AC = r.channelId;
+  r = C.lightningOpenChannel(sa, { parentId: 'btc', channelId: AC, funder: 'self', date: '2026-02-01', fundingTxid: TX5, lines: lines('400000', '300000'), onchainFeeSats: '1000' });
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(bal(sa, wOf(sa, 'btc')[0].id), sats(400000));
+  assert.equal(bal(sa, wOf(sa, 'cold')[0].id), sats(300000));
+  assert.equal(bal(sa, 'cold'), sats(500000 - 300000 - 428), 'cold pays its share of the fee (3/7 of 1000, rounded down)');
+
+  // --- Node shares: routing income and rebalancing fees ---
+  const sn = base();
+  sn.trades.push({ id: 'more', type: 'buy', symbol: 'BTC', qty: 0.01, total: 600, currency: 'EUR', date: '2026-01-03', accountId: 'cold', fee: 0, feeCurrency: 'EUR' });
+  r = C.lightningOpenChannel(sn, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX3, node: 'Home', lines: lines('600000', '400000') });
+  assert.equal(r.error, undefined, r.error);
+  r = C.lightningOpenChannel(sn, { parentId: 'btc', funder: 'self', date: '2026-02-02', fundingTxid: TX4, node: 'Home', lines: [{ accountId: 'btc', amountSats: '500000' }] });
+  assert.equal(r.error, undefined, r.error);
+  r = C.lightningOpenChannel(sn, { parentId: 'cold', funder: 'self', date: '2026-02-02', fundingTxid: TX5, node: 'Phone', lines: [{ accountId: 'cold', amountSats: '400000' }] });
+  assert.equal(r.error, undefined, r.error);
+  const NA = wOf(sn, 'btc')[0].id, NB = wOf(sn, 'cold')[0].id;
+  assert.deepEqual(J(C.lightningNodes(sn)).sort(), ['Home', 'Phone']);
+  assert.deepEqual(J(C.lightningNodeWalletIds(sn, 'Home', '2026-03-31')), [NA, NB]);
+  const nd = C.lightningNodeDefaults(sn, 'Home', '2026-03-31', 1234000n);
+  assert.deepEqual(J(nd.map(d => [d.walletId, String(d.amount)])), [[NA, '905000'], [NB, '329000']],
+    'the 1,234 sats split 1.1M / 400k: cold’s other node does not count');
+  r = C.lightningNodeRecord(sn, { kind: 'routing', node: 'Home', date: '2026-03-31', from: '2026-03-01', to: '2026-03-31', totalSats: '1234' });
+  assert.equal(r.error, undefined, r.error);
+  const G = r.groupId;
+  const grpRecs = C.lightningNodeGroupRecords(sn.trades, G);
+  assert.deepEqual(J(grpRecs.map(t => [t.type, t.accountId, C.btcToSatsText(t.qty)])), [['income', NA, '905'], ['income', NB, '329']]);
+  assert.ok(grpRecs.every(t => C.isValidImportTrade(t, sn.accounts.map(a => a.id), sn.accounts)), 'node shares are valid records');
+  assert.equal(grpRecs[0].note, 'Routing income · Home');
+  // Edit with explicit lines, keeping the group and its place.
+  const at = sn.trades.indexOf(grpRecs[0]);
+  r = C.lightningNodeRecord(sn, { groupId: G, kind: 'routing', node: 'Home', date: '2026-03-31', lines: [{ walletId: NA, amountSats: '1000.5' }, { walletId: NB, amountSats: '0' }] });
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(r.groupId, G);
+  assert.equal(C.lightningNodeGroupRecords(sn.trades, G).length, 1, 'a zero share is left out');
+  assert.equal(sn.trades.indexOf(C.lightningNodeGroupRecords(sn.trades, G)[0]), at);
+  // Rebalancing fee: an expense, checked against each share.
+  r = C.lightningNodeRecord(sn, { kind: 'rebalance', node: 'Home', date: '2026-04-01', totalSats: '150' });
+  assert.equal(r.error, undefined, r.error);
+  assert.deepEqual(J(C.lightningNodeGroupRecords(sn.trades, r.groupId).map(t => [t.type, C.btcToSatsText(t.qty)])), [['expense', '111'], ['expense', '39']]);
+  assert.match(String(C.lightningNodeRecord(JSON.parse(JSON.stringify(sn)), { kind: 'rebalance', node: 'Home', date: '2026-04-01',
+    lines: [{ walletId: NB, amountSats: '900000' }] }).error), /Not enough in cold Lightning/);
+  for (const [inp, re] of [
+    [{ kind: 'tips' }, /routing income or rebalancing/],
+    [{ kind: 'routing', node: 'Nowhere', totalSats: '10' }, /No channel on Nowhere/],
+    [{ kind: 'routing', node: '', totalSats: '10' }, /without a node name/],
+    [{ kind: 'routing', node: 'Home', totalSats: '0' }, /how many sats/],
+    [{ kind: 'routing', node: 'Home', totalSats: '10', from: '2026-03-02', to: '2026-03-01' }, /ends after it starts/],
+    [{ kind: 'routing', node: 'Home', totalSats: '10', date: '2026-01-01' }, /No channel on Home/],
+    [{ kind: 'routing', groupId: 'nope', node: 'Home', totalSats: '10' }, /no longer exists/]
+  ]) {
+    const res = C.lightningNodeRecord(JSON.parse(JSON.stringify(sn)), Object.assign({ date: '2026-03-31' }, inp));
+    assert.match(String(res.error), re, JSON.stringify(inp));
+  }
+  // Delete the entry.
+  assert.equal(C.lightningDeleteNodeRecord(sn, G).error, undefined);
+  assert.equal(C.lightningNodeGroupRecords(sn.trades, G).length, 0);
+  assert.match(String(C.lightningDeleteNodeRecord(sn, G).error), /no longer exists/);
 }
 
 // --- Record hashes: mempool.space only for on-chain BTC ---
