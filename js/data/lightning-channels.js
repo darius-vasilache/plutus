@@ -759,9 +759,21 @@ function lightningCloseDefaults(st, channelId, date, leaves, arrives) {
   var weights = lightningShareWeights(st, ids, function (c) { return c.id === channelId; }, day);
   var lp = lightningSplit(leaves || 0n, weights, lnUnitFor(leaves || 0n));
   var ap = lightningSplit(arrives || 0n, weights, 1000n);
+  // Quiet shares get back what they put in (whole sats); the shares in use
+  // take the rest, and so carry the close cost.
+  var quiet = ids.map(function (id) { return lightningWalletIsQuiet(st, id); });
+  if (quiet.some(Boolean) && !quiet.every(Boolean)) {
+    var back = 0n;
+    var qp = lp.map(function (l, i) { var w = quiet[i] ? l - (l % 1000n) : 0n; back += w; return w; });
+    var rest = (arrives || 0n) - back;
+    if (rest >= 0n) {
+      var restParts = lightningSplit(rest, weights.map(function (w, i) { return quiet[i] ? 0n : (w > 0n ? w : 1n); }), 1000n);
+      ap = ids.map(function (id, i) { return quiet[i] ? qp[i] : restParts[i]; });
+    }
+  }
   return ids.map(function (id, i) {
     var w = accountById(st, id);
-    return { walletId: id, weight: weights[i], leaves: lp[i], arrives: ap[i], destId: w && w.lightning ? w.lightning.parentId : '' };
+    return { walletId: id, weight: weights[i], leaves: lp[i], arrives: ap[i], quiet: quiet[i], destId: w && w.lightning ? w.lightning.parentId : '' };
   });
 }
 
@@ -963,8 +975,45 @@ function lightningChannelShares(st, hostId, ch) {
   return lightningChannelWalletIds(st, hostId, ch.id).map(function (id) {
     var f = lightningChannelFlows(st, { id: id }, ch);
     var net = f.contributed - f.splicedOut - f.lnFees;
-    return { walletId: id, contributed: net > 0n ? net : 0n };
+    return { walletId: id, contributed: net > 0n ? net : 0n, quiet: lightningWalletIsQuiet(st, id) };
   });
+}
+
+// --- Quiet shares ---
+// A wallet that only backs channels hosted by another account's wallet (an
+// account that helped fund a channel opened from another account) and
+// holds nothing but those channels' own records is quiet: its account
+// shows one line instead of the wallet and its channels, the channel's
+// close gives it back what it put in, and node income does not count it.
+// The first record of any other kind in it (a payment, a receipt, a
+// transfer such as a zero-fee move to another account) makes it a wallet
+// like any other; when only channel records are left it is quiet again.
+var lnQuietMemo = { trades: null, accounts: null, set: null };
+function lightningQuietWalletSet(st) {
+  var trades = (st && st.trades) || [];
+  var accounts = (st && st.accounts) || [];
+  if (lnQuietMemo.set && lnQuietMemo.trades === trades && lnQuietMemo.accounts === accounts) return lnQuietMemo.set;
+  var cand = dict();
+  accounts.forEach(function (a) {
+    if (isLightningAccount(a) && !a.lightning.custodial && !lightningChannels(a).length) cand[a.id] = true;
+  });
+  var linked = dict(), used = dict();
+  trades.forEach(function (t) {
+    if (!t) return;
+    var ids = [t.accountId].concat(t.type === 'transfer' ? transferSourceIds(t).concat(transferDestIds(t)) : []);
+    ids.forEach(function (id) {
+      if (!cand[id]) return;
+      if (t.channel && t.channel.walletId === id) linked[id] = true; else used[id] = true;
+    });
+  });
+  var set = dict();
+  Object.keys(cand).forEach(function (id) { if (linked[id] && !used[id]) set[id] = true; });
+  lnQuietMemo = { trades: trades, accounts: accounts, set: set };
+  return set;
+}
+
+function lightningWalletIsQuiet(st, walletId) {
+  return !!lightningQuietWalletSet(st)[walletId];
 }
 
 // Force-closed channels whose funds are still time-locked, for the
@@ -991,14 +1040,15 @@ function lightningLockedCloses(st, accountIds, asOf) {
 
 // --- Node shares: routing income and rebalancing fees ---
 
-// Wallets owning a share of a channel on `node` that is open on `date`.
+// Wallets owning a share of a channel on `node` that is open on `date`
+// (quiet shares left out: they back the channel, they do not route).
 function lightningNodeWalletIds(st, node, date) {
   var want = String(node || '').trim();
   var out = [];
   lightningAllChannels(st).forEach(function (e) {
     if (lightningNodeOf(e.channel) !== want || !lnOpenOn(e.channel, date)) return;
     lightningChannelWalletIds(st, e.wallet.id, e.channel.id).forEach(function (id) {
-      if (out.indexOf(id) === -1) out.push(id);
+      if (out.indexOf(id) === -1 && !lightningWalletIsQuiet(st, id)) out.push(id);
     });
   });
   return out;

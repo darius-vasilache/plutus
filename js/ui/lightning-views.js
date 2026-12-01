@@ -120,7 +120,8 @@ function lnSectionShell(host, title, count) {
 // one card per wallet (tap opens it).
 function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallets, pfByAccount) {
   var main = String(st.settings.mainCurrency || '').toUpperCase();
-  var shell = lnSectionShell(host, 'Lightning', wallets.length || null);
+  var shownCount = wallets.filter(function (w) { return !lightningWalletIsQuiet(st, w.id); }).length;
+  var shell = lnSectionShell(host, 'Lightning', shownCount || null);
   var section = shell.section;
   section.setAttribute('data-lightning-of', acc.id);
   if (typeof lightningSectionActions === 'function') lightningSectionActions(st, acc, shell.actions);
@@ -156,9 +157,17 @@ function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallet
     p.setAttribute('data-ln-locked', l.channel.id);
     section.appendChild(p);
   });
+  // Quiet shares (this account only backs a channel opened from another
+  // account) show as one line each, not as wallet cards.
+  var quiet = wallets.filter(function (w) { return lightningWalletIsQuiet(st, w.id); });
+  quiet.forEach(function (w) {
+    var p = lnLine('ln-backing', lnBackingText(st, w, dtrades));
+    p.setAttribute('data-ln-backing', w.id);
+    section.appendChild(p);
+  });
   var list = document.createElement('div');
   list.className = 'debt-position-list ln-wallet-list';
-  wallets.forEach(function (w) {
+  wallets.filter(function (w) { return quiet.indexOf(w) === -1; }).forEach(function (w) {
     var card = document.createElement('article');
     card.className = 'debt-position-card ln-wallet-card';
     card.setAttribute('data-ln-wallet', w.id);
@@ -206,6 +215,18 @@ function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallet
   });
   section.appendChild(list);
   return section;
+}
+
+// "300,000 sats backing Spending's channel with ACINQ".
+function lnBackingText(st, w, dtrades) {
+  var bal = exactQtyHeldString(dtrades, w.id, 'BTC');
+  var bits = [];
+  lightningWalletChannels(st, w).forEach(function (e) {
+    if (e.channel.close && lightningChannelStatus(e.channel) === 'closed') return;
+    var owner = accountById(st, e.host.lightning.parentId);
+    bits.push((owner ? owner.name + '’s' : 'a') + ' channel with ' + lnChannelTitle(e.channel));
+  });
+  return fmtSats(bal || 0) + ' backing ' + (bits.length ? bits.join(', ') : 'a closed channel') + '.';
 }
 
 // Channels section of a wallet: one card per channel it owns a share of
@@ -290,14 +311,17 @@ function lnChannelCard(st, wallet, hostWallet, ch, grouped) {
   card.appendChild(lnLine('debt-position-amount', capTxt));
   if (shared) {
     var mine = null;
-    var others = [];
+    var withList = [], backList = [];
     shares.forEach(function (x) {
       if (x.walletId === wallet.id) { mine = x; return; }
       var w = accountById(st, x.walletId);
       var owner = w && w.lightning ? accountById(st, w.lightning.parentId) : null;
-      others.push((owner ? owner.name : (w ? w.name : '?')) + ' ' + lnSatsOf(x.contributed));
+      (x.quiet ? backList : withList).push((owner ? owner.name : (w ? w.name : '?')) + ' ' + lnSatsOf(x.contributed));
     });
-    var sh = lnLine('ln-share', 'This account’s share ' + lnSatsOf(mine ? mine.contributed : 0n) + ' · with ' + others.join(', '));
+    var shTxt = 'This account’s share ' + lnSatsOf(mine ? mine.contributed : 0n);
+    if (withList.length) shTxt += ' · with ' + withList.join(', ');
+    if (backList.length) shTxt += ' · backed by ' + backList.join(', ');
+    var sh = lnLine('ln-share', shTxt);
     sh.setAttribute('data-ln-share', wallet.id);
     card.appendChild(sh);
   }

@@ -731,6 +731,34 @@ assert.equal(d.get('b'), 1000000n);
   sdup.trades.push(twin);
   assert.ok(C.txidDupStatus(sdup, 'twin'), 'a separate record on that txid still warns');
 
+  // Quiet shares: cold only backs btc's channel.
+  {
+    const sq = base();
+    r = C.lightningOpenChannel(sq, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX5, node: 'Home', feeSplit: 'first',
+      lines: lines('600000', '400000'), onchainFeeSats: '1000' });
+    assert.equal(r.error, undefined, r.error);
+    const QA = wOf(sq, 'btc')[0].id, QB = wOf(sq, 'cold')[0].id, QC = r.channelId;
+    assert.equal(C.lightningWalletIsQuiet(sq, QB), true, 'a share that only backs another account’s channel is quiet');
+    assert.equal(C.lightningWalletIsQuiet(sq, QA), false, 'the opening account’s wallet never is');
+    assert.deepEqual(J(C.lightningChannelShares(sq, QA, sq.accounts.find(a => a.id === QA).lightning.channels[0]).map(x => x.quiet)), [false, true]);
+    assert.deepEqual(J(C.lightningNodeWalletIds(sq, 'Home', '2026-03-01')), [QA], 'quiet shares take no routing income');
+    // The close gives the quiet share back what it put in; btc carries the cost.
+    const cd = C.lightningCloseDefaults(sq, QC, '2026-04-01', sats(1000000), sats(998000));
+    assert.deepEqual(J(cd.map(d => [d.walletId, String(d.leaves), String(d.arrives), d.quiet])),
+      [[QA, String(sats(600000)), String(sats(598000)), false], [QB, String(sats(400000)), String(sats(400000)), true]]);
+    // A spend from it (or a move out) makes it an ordinary wallet.
+    const used = JSON.parse(JSON.stringify(sq));
+    used.trades.push({ id: 'mv', type: 'transfer', symbol: 'BTC', qty: C.satsToBtc('5000'), networkFee: 0, total: 0, currency: 'EUR', date: '2026-02-10', accountId: QB, outputs: [{ toAccountId: QA, qty: C.satsToBtc('5000') }] });
+    assert.equal(C.lightningWalletIsQuiet(used, QB), false);
+    assert.deepEqual(J(C.lightningNodeWalletIds(used, 'Home', '2026-03-01')), [QA, QB]);
+    const cd2 = C.lightningCloseDefaults(used, QC, '2026-04-01', sats(1000000), sats(998000));
+    assert.equal(cd2[0].arrives + cd2[1].arrives, sats(998000), 'in use, both shares carry the cost by share');
+    assert.ok(cd2[1].arrives < sats(395000));
+    // Only channel records left: quiet again.
+    used.trades = used.trades.filter(t => t.id !== 'mv');
+    assert.equal(C.lightningWalletIsQuiet(used, QB), true);
+  }
+
   // --- Node shares: routing income and rebalancing fees ---
   const sn = base();
   sn.trades.push({ id: 'more', type: 'buy', symbol: 'BTC', qty: 0.01, total: 600, currency: 'EUR', date: '2026-01-03', accountId: 'cold', fee: 0, feeCurrency: 'EUR' });

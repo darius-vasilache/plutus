@@ -112,7 +112,7 @@ function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
   });
   var pendingCount = rewardInfo.positionCount - lendingTotal;
   // Lightning wallets folded into this card (its own and its members').
-  var lnCount = scope.filter(function (sid) { return isLightningAccount(accountById(st, sid)); }).length;
+  var lnCount = scope.filter(function (sid) { return isLightningAccount(accountById(st, sid)) && !lightningWalletIsQuiet(st, sid); }).length;
   var chipCount = (debtInfo.hasDebt ? 1 : 0) + (pendingCount > 0 ? 1 : 0) + (lendingOpen > 0 ? 1 : 0) + (lnCount > 0 ? 1 : 0);
   var chipHost = mid;
   if (chipCount > 1) {

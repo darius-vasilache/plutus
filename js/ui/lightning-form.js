@@ -1002,7 +1002,7 @@ function lnSmallButton(text, label, fn, cls) {
 function lightningSectionActions(st, acc, actions) {
   if (!lightningChannelEligible(acc)) return;
   actions.appendChild(lnSmallButton('+ Channel', 'Open a Lightning channel from ' + acc.name, function () { openChannelForm(acc.id, { action: 'open' }); }));
-  var hasChannels = lightningWalletsOf(st, acc.id).some(function (w) { return lightningWalletChannels(st, w).length > 0; });
+  var hasChannels = lightningWalletsOf(st, acc.id).some(function (w) { return !lightningWalletIsQuiet(st, w.id) && lightningWalletChannels(st, w).length > 0; });
   if (hasChannels) actions.appendChild(lnSmallButton('+ Routing', 'Record routing income or rebalancing fees for ' + acc.name, function () { openChannelForm(acc.id, { action: 'node' }); }));
   actions.appendChild(lnSmallButton('+ Wallet', 'Add a custodial Lightning wallet to ' + acc.name, function () { addLightningWallet(acc.id); }));
 }
