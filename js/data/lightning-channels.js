@@ -170,6 +170,27 @@ function lightningExactShortfall(trades, accountIds) {
   return null;
 }
 
+// What an account can still send on `date` without going below nothing on
+// that day or on any later one (msat): its lowest balance from the end of
+// `date` onward. `skip(t)` leaves records out (an event being edited).
+function lightningAvailableAt(trades, accountId, date, skip) {
+  var ids = dict();
+  ids[accountId] = true;
+  var list = ledgerSortByDate((trades || []).filter(function (t) {
+    return t && ledgerSym(t) === 'BTC' && lnTouches(t, ids) && !(skip && skip(t));
+  }));
+  var bal = 0n;
+  var low = null;
+  for (var i = 0; i < list.length; i++) {
+    var t = list[i];
+    if (date && String(t.date || '') > date && low === null) low = bal;
+    bal += lightningTradeDeltas(t).get(accountId) || 0n;
+    if (low !== null && bal < low) low = bal;
+  }
+  if (low === null || bal < low) low = bal;
+  return low > 0n ? low : 0n;
+}
+
 // Exact BTC held by an account at the end of `date` (inclusive), msat.
 function lightningBalanceAt(trades, accountId, date) {
   var ids = dict();
@@ -393,10 +414,15 @@ function lnUnitFor(total) {
   return total % 1000n === 0n ? 1000n : 1n;
 }
 
-// Fees over lines: 'manual' keeps each line's own fee (the total is their
-// sum); otherwise the total is split by the lines' amounts.
-function lnSpreadFee(lines, key, total, unit, manual) {
-  if (manual) return lines.reduce(function (a, l) { return a + l[key]; }, 0n);
+// Fees over lines. mode 'manual': each line's own fee (the total is their
+// sum); 'first': the whole fee on the first line (the account the event is
+// recorded from); anything else: the total split by the lines' amounts.
+function lnSpreadFee(lines, key, total, unit, mode) {
+  if (mode === 'manual') return lines.reduce(function (a, l) { return a + l[key]; }, 0n);
+  if (mode === 'first') {
+    lines.forEach(function (l, i) { l[key] = i === 0 ? total : 0n; });
+    return total;
+  }
   var parts = lightningSplit(total, lines.map(function (l) { return l.amount; }), unit);
   lines.forEach(function (l, i) { l[key] = parts[i]; });
   return total;
@@ -435,20 +461,21 @@ function lnUnion() {
 // Open a channel (or, with input.channelId, change an existing open).
 // input: { parentId (the account the record is made on), funder, date,
 //   lines: [{ accountId, walletId? | newWalletName?, amountSats, feeSats?,
-//   lnFeeSats? }], feeSplit: 'auto'|'manual', onchainFeeSats, lnFeeSats,
+//   lnFeeSats? }], feeSplit: 'first'|'auto'|'manual', onchainFeeSats, lnFeeSats,
 //   peerAmountSats, peer, node, fundingTxid, fundingVout, scid, note,
 //   walletId? (peer-funded: the wallet it opens into), channelId? }
 // Without `lines`, one line from sourceId (or parentId) with amountSats,
 // walletId / newWalletName. Each funding account's part lands in its own
 // wallet (the first line's wallet hosts the channel entry); the on-chain
-// and Lightning fees split by the parts unless feeSplit is 'manual'.
+// and Lightning fees split by the parts ('auto', the default here), go to
+// the first line ('first') or follow each line's own fee ('manual').
 function lnOpenChannelImpl(st, input) {
   input = input || {};
   var editing = !!input.channelId;
   if (LN_FUNDERS.indexOf(input.funder) === -1) return { error: 'Choose who funded the channel.' };
   if (!lnValidDate(input.date)) return { error: 'Enter a valid date (not in the future).' };
   var self = input.funder !== 'peer';
-  var manual = input.feeSplit === 'manual';
+  var feeMode = input.feeSplit;
   var chainFee = lnSatsMsat(input.onchainFeeSats, true);
   var lnFee = lnSatsMsat(input.lnFeeSats, true);
   var peerAmt = lnSatsMsat(input.peerAmountSats, true);
@@ -467,8 +494,8 @@ function lnOpenChannelImpl(st, input) {
     var parsed = lnParseFundingLines(st, raw);
     if (parsed.error) return parsed;
     lines = parsed.lines;
-    chainFee = lnSpreadFee(lines, 'fee', chainFee, 1000n, manual);
-    lnFee = lnSpreadFee(lines, 'lnFee', lnFee, lnUnitFor(lnFee), manual);
+    chainFee = lnSpreadFee(lines, 'fee', chainFee, 1000n, feeMode);
+    lnFee = lnSpreadFee(lines, 'lnFee', lnFee, lnUnitFor(lnFee), feeMode);
   }
   var ids = lnIdsFrom(input);
   var idErr = lnIdsError(ids, true);
@@ -587,7 +614,7 @@ function lnSpliceChannelImpl(st, input) {
   if (input.direction !== 'in' && input.direction !== 'out') return { error: 'Choose splice in or splice out.' };
   if (!lnValidDate(input.date)) return { error: 'Enter a valid date (not in the future).' };
   if (ch.close && !input.spliceId) return { error: 'That channel is closed.' };
-  var manual = input.feeSplit === 'manual';
+  var feeMode = input.feeSplit;
   var chainFee = lnSatsMsat(input.onchainFeeSats, true);
   if (chainFee === null) return { error: 'Enter amounts in sats.' };
   if (chainFee % 1000n !== 0n) return { error: 'On-chain amounts are whole sats.' };
@@ -628,7 +655,7 @@ function lnSpliceChannelImpl(st, input) {
       lines.push({ wallet: accountById(st, wid), dest: dest, amount: amount, fee: fee });
     }
   }
-  chainFee = lnSpreadFee(lines, 'fee', chainFee, 1000n, manual);
+  chainFee = lnSpreadFee(lines, 'fee', chainFee, 1000n, feeMode);
   var splices = Array.isArray(ch.splices) ? ch.splices : (ch.splices = []);
   var sp, pos = -1;
   if (input.spliceId) {

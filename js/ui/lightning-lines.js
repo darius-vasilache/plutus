@@ -14,7 +14,7 @@
 // the shapes js/data/lightning-channels.js takes.
 
 // Manual split per editor: open, splice, close, node.
-var lnSplitManual = { open: false, splice: false, close: false, node: false };
+var lnSplitManual = { close: false, node: false };
 
 function lnEl(tag, cls, attrs) {
   var e = document.createElement(tag);
@@ -120,6 +120,7 @@ function lnAddFundingRow(containerId, line, opts) {
   opts = opts || {};
   var st = peekState();
   var row = lnEl('div', 'ln-line', { 'data-ln-line': '1' });
+  if (line.typed) row.setAttribute('data-typed', '1');
   var main = lnEl('div', 'ln-line-main');
   var accs = lnOnchainAccounts(st).map(function (a) { return [a.id, a.name]; });
   var accSel = lnRowSelect('ln-line-acc', 'Funded from', accs, line.accountId);
@@ -155,8 +156,14 @@ function lnAddFundingRow(containerId, line, opts) {
   row.appendChild(fees);
   c.appendChild(row);
   lnSyncFundingRow(st, row, opts.channelId);
-  accSel.addEventListener('change', function () { wSel.removeAttribute('data-keep'); lnSyncFundingRow(peekState(), row, opts.channelId); lnLinesChanged(); });
+  accSel.addEventListener('change', function () { wSel.removeAttribute('data-keep'); wSel.removeAttribute('data-for'); lnSyncFundingRow(peekState(), row, opts.channelId); lnLinesChanged(); });
   wSel.addEventListener('change', function () { lnSyncFundingRow(peekState(), row, opts.channelId); });
+  // A typed amount stays put while the other lines fill around it; clearing
+  // it hands the line back to the automatic fill.
+  amt.addEventListener('input', function () {
+    if (String(amt.value || '').trim() !== '') row.setAttribute('data-typed', '1');
+    else row.removeAttribute('data-typed');
+  });
   [amt, fee, row.querySelector('.ln-line-lnfee')].forEach(function (el) { if (el) el.addEventListener('input', lnLinesChanged); });
   del.addEventListener('click', function () { row.parentNode.removeChild(row); lnLinesChanged(); });
   return row;
@@ -235,11 +242,19 @@ function lnReadOutLines(containerId) {
 
 // --- Fee split of funding / splice-out lines ---
 
-// In automatic mode the per-row fee fields show the computed split (read
-// only); in manual mode they are typed and the total shows their sum.
-function lnSyncFeeSplit(key, containerId, totals) {
+// Who pays the on-chain (and Lightning) fee of an open or splice:
+// 'first' (the account the event is recorded from, the first line),
+// 'share' (split by each line's amount) or 'manual' (typed per line).
+function lnFeeMode(selectId) {
+  var v = uiVal(selectId, 'first');
+  return v === 'share' || v === 'manual' ? v : 'first';
+}
+
+// The per-row fee fields show what each line pays (read only unless the
+// fee is typed per line); typed per line, the totals show their sums.
+function lnSyncFeeSplit(mode, containerId, totals) {
   var rows = lnRows(containerId);
-  var manual = !!lnSplitManual[key];
+  var manual = mode === 'manual';
   var many = rows.length > 1;
   rows.forEach(function (r) {
     var fees = r.querySelector('.ln-line-fees');
@@ -259,20 +274,94 @@ function lnSyncFeeSplit(key, containerId, totals) {
         if (v === null) ok = false; else sum += v;
       });
       if (ok) uiSetVal(t.id, sum ? lnMsatText(sum) : '');
-    } else {
-      var total = lnSatsMsat(lnVal(t.id), true);
-      var amts = rows.map(function (r) { var a = lnSatsMsat(lnRowVal(r, 'ln-line-amt'), true); return a === null ? 0n : a; });
-      if (total === null) return;
-      var parts = lightningSplit(total, amts, t.unit === 1000n ? 1000n : lnUnitFor(total));
-      rows.forEach(function (r, i) { lnRowSet(r, t.cls, parts[i] ? lnMsatText(parts[i]) : ''); });
+      return;
     }
+    var total = lnSatsMsat(lnVal(t.id), true);
+    if (total === null) return;
+    var parts;
+    if (mode === 'first') {
+      parts = rows.map(function (r, i) { return i === 0 ? total : 0n; });
+    } else {
+      var amts = rows.map(function (r) { var a = lnSatsMsat(lnRowVal(r, 'ln-line-amt'), true); return a === null ? 0n : a; });
+      parts = lightningSplit(total, amts, t.unit === 1000n ? 1000n : lnUnitFor(total));
+    }
+    rows.forEach(function (r, i) { lnRowSet(r, t.cls, parts[i] ? lnMsatText(parts[i]) : ''); });
   });
-  var btn = document.querySelector('[data-ln-split="' + key + '"]');
-  if (btn) {
-    btn.hidden = !many;
-    btn.textContent = manual ? 'Split automatically' : 'Edit split';
-    btn.setAttribute('aria-pressed', manual ? 'true' : 'false');
+}
+
+// --- Filling funding lines from the transaction's amount ---
+
+// With the event's amount typed (what went into the channel), the lines
+// fill themselves: rows whose amount the owner typed keep it; the others
+// take, in order, as much as their account can put in on the date (after
+// the on-chain fee it pays), and accounts are added until the amount is
+// covered. Returns { total, sum, missing } (msat) for the check line, or
+// null when no amount is typed.
+// opts: { totalId, feeId, modeId, date, skip (records left out: the event
+//   being edited), channelId, noLnFee }
+function lnAutoFill(containerId, opts) {
+  var total = lnSatsMsat(lnVal(opts.totalId), true);
+  if (total === null || total <= 0n) return null;
+  total -= total % 1000n;
+  var fee = lnSatsMsat(lnVal(opts.feeId), true) || 0n;
+  var mode = lnFeeMode(opts.modeId);
+  var st = peekState();
+  var avail = function (accId) { return lightningAvailableAt(st.trades, accId, opts.date, opts.skip); };
+  var rows = lnRows(containerId);
+  function amountOf(r) { var a = lnSatsMsat(lnRowVal(r, 'ln-line-amt'), true); return a === null ? 0n : a; }
+  function whole(m) { return m > 0n ? m - (m % 1000n) : 0n; }
+  // What a row's account can put in, given the fee it pays.
+  function capacity(r, i) {
+    var have = avail(lnRowVal(r, 'ln-line-acc'));
+    if (mode === 'first') return whole(i === 0 ? have - fee : have);
+    if (mode === 'manual') return whole(have - (lnSatsMsat(lnRowVal(r, 'ln-line-fee'), true) || 0n));
+    // Split by parts: amount * (1 + fee / total) must fit, plus a sat per
+    // line for the rounding rest.
+    return whole(have * total / (total + fee) - BigInt(rows.length) * 1000n);
   }
+  var typed = 0n;
+  rows.forEach(function (r) { if (r.getAttribute('data-typed') === '1') typed += amountOf(r); });
+  var left = total - typed;
+  rows.forEach(function (r, i) {
+    if (r.getAttribute('data-typed') === '1') return;
+    var put = left > 0n ? capacity(r, i) : 0n;
+    if (put > left) put = left;
+    if (put < 0n) put = 0n;
+    lnRowSet(r, 'ln-line-amt', put ? lnMsatText(put) : '');
+    left -= put;
+  });
+  // More accounts until the amount is covered (each with sats to give).
+  var guard = 0;
+  while (left > 0n && guard++ < LN_MAX_LINES) {
+    var used = dict();
+    lnRows(containerId).forEach(function (r) { used[lnRowVal(r, 'ln-line-acc')] = true; });
+    var next = lnOnchainAccounts(st).filter(function (a) { return !used[a.id] && avail(a.id) > 0n; })[0];
+    if (!next) break;
+    var row = lnAddFundingRow(containerId, { accountId: next.id }, { noLnFee: opts.noLnFee, channelId: opts.channelId });
+    var all = lnRows(containerId);
+    var put2 = capacity(row, all.length - 1);
+    if (put2 > left) put2 = left;
+    if (put2 <= 0n) { row.parentNode.removeChild(row); break; }
+    lnRowSet(row, 'ln-line-amt', lnMsatText(put2));
+    left -= put2;
+  }
+  // Rows the amount no longer needs go (never a typed one; the first only
+  // when other rows carry the amount: then the next one is first and pays
+  // the fee, so the lines fill once more).
+  var dropFirst = false;
+  lnRows(containerId).forEach(function (r, i) {
+    if (r.getAttribute('data-typed') === '1' || amountOf(r) !== 0n) return;
+    if (i > 0) r.parentNode.removeChild(r);
+    else if (lnRows(containerId).length > 1) dropFirst = true;
+  });
+  if (dropFirst && !opts.refilled) {
+    var first = lnRows(containerId)[0];
+    first.parentNode.removeChild(first);
+    return lnAutoFill(containerId, Object.assign({}, opts, { refilled: true }));
+  }
+  var sum = 0n;
+  lnRows(containerId).forEach(function (r) { sum += amountOf(r); });
+  return { total: total, sum: sum, missing: total - sum };
 }
 
 // --- Close lines (one per owning wallet) ---

@@ -87,13 +87,15 @@ function buildChannelPanel() {
     '<div data-ln-for="open">' +
     lnField('ln-funder', 'Who funded it', 'Me: sats leave on-chain accounts. Peer / LSP: they opened it to you (inbound liquidity) — nothing leaves on-chain. Both: a dual-funded channel.',
       '<select id="ln-funder"><option value="self">Me</option><option value="peer">Peer / LSP</option><option value="dual">Both (dual-funded)</option></select>') +
-    lnLinesField('ln-lines', 'Funded from', 'Each Plutus account that put sats in, and how many. One physical channel can hold the sats of several accounts: each account’s part lands in its own Lightning wallet and only that account can spend it.',
-      '<button type="button" class="ghost" id="ln-add-line">+ Add funding account</button>' + lnSplitButton('open')) +
+    lnField('ln-total', 'Channel amount (sats)', 'What went into the channel from your side, copied from the funding transaction. The accounts below fill themselves: the account you are on first, as much as it holds, then the next ones. Leave it empty to type each account’s part yourself.', lnInput('ln-total', 'e.g. 1000000', 'numeric')) +
+    lnField('ln-chainfee', 'On-chain fee (sats)', 'The miner fee of the funding transaction (enter it on one channel of a batch open).', lnInput('ln-chainfee', 'e.g. 1500', 'numeric')) +
+    lnField('ln-lnfee', 'Fees taken in Lightning (sats, optional)', 'Liquidity / LSP fees or amounts the channel held back, paid from the Lightning balance. Millisats allowed.', lnInput('ln-lnfee', 'e.g. 2500.5', 'decimal')) +
+    lnField('ln-fee-mode', 'Fees paid by', 'Who pays the on-chain fee (and, for an open, the fees taken in Lightning). By default the account you are recording from pays all of it.', '<select id="ln-fee-mode"><option value="first">The account you are on</option><option value="share">Each account, by its part</option><option value="manual">Typed per account</option></select>') +
+    lnLinesField('ln-lines', 'Funded from', 'Each Plutus account that put sats in, and how many. One physical channel can hold the sats of several accounts: each account’s part lands in its own Lightning wallet and only that account can spend it. Change any amount: the lines after it take the rest.',
+      '<button type="button" class="ghost" id="ln-add-line">+ Add funding account</button>') +
     lnField('ln-wallet', 'Into Lightning wallet', 'The wallet the peer’s channel opens into.', '<select id="ln-wallet"></select>') +
     lnField('ln-wallet-name', 'New wallet name', '', lnInput('ln-wallet-name', 'e.g. Lightning, Phoenix, my node')) +
-    lnField('ln-chainfee', 'On-chain fee (sats)', 'The miner fee of the funding transaction (enter it on one channel of a batch open). Split over the funding accounts by their parts unless you edit the split.', lnInput('ln-chainfee', 'e.g. 1500', 'numeric')) +
     lnField('ln-peeramt', 'Peer’s contribution (sats)', 'What the peer put in — information only, it is not yours.', lnInput('ln-peeramt', 'e.g. 2000000', 'decimal')) +
-    lnField('ln-lnfee', 'Fees taken in Lightning (sats, optional)', 'Liquidity / LSP fees or amounts the channel held back, paid from the Lightning balance. Millisats allowed.', lnInput('ln-lnfee', 'e.g. 2500.5', 'decimal')) +
     lnField('ln-peer', 'Peer / LSP (optional)', '', lnInput('ln-peer', 'e.g. ACINQ, a node alias or pubkey')) +
     lnField('ln-node', 'Your node (optional)', 'A name for the node this channel runs on. Routing income is shared over the channels of one node.', lnInput('ln-node', 'e.g. Home node') + '<datalist id="ln-node-list"></datalist>') +
     '</div>' +
@@ -101,12 +103,14 @@ function buildChannelPanel() {
     '<div data-ln-for="splice">' +
     lnField('ln-dir', 'Direction', 'Splice in adds on-chain sats to the channel; splice out takes sats out without closing it.',
       '<select id="ln-dir"><option value="in">Splice in (add sats)</option><option value="out">Splice out (take sats out)</option></select>') +
+    lnField('ln-sp-total', 'Amount added (sats)', 'What went into the channel, copied from the splice transaction. The accounts below fill themselves, the account you are on first. Leave it empty to type each part yourself.', lnInput('ln-sp-total', 'e.g. 500000', 'numeric')) +
+    lnField('ln-sp-fee', 'On-chain fee (sats)', '', lnInput('ln-sp-fee', 'e.g. 700', 'numeric')) +
+    lnField('ln-sp-fee-mode', 'Fees paid by', 'Who pays the on-chain fee (and, for an open, the fees taken in Lightning). By default the account you are recording from pays all of it.', '<select id="ln-sp-fee-mode"><option value="first">The account you are on</option><option value="share">Each account, by its part</option><option value="manual">Typed per account</option></select>') +
     lnLinesField('ln-sp-lines', 'Added from', 'Each account that added sats; its part lands in its own Lightning wallet.',
-      '<button type="button" class="ghost" id="ln-sp-add-line">+ Add funding account</button>' + lnSplitButton('splice')) +
+      '<button type="button" class="ghost" id="ln-sp-add-line">+ Add funding account</button>') +
     lnLinesField('ln-sp-out', 'Taken out of', 'Each wallet owning a share that the sats left, and where they went.',
-      '<button type="button" class="ghost" id="ln-sp-add-out">+ Add wallet</button>' + lnSplitButton('splice-out')) +
+      '<button type="button" class="ghost" id="ln-sp-add-out">+ Add wallet</button>') +
     lnField('ln-sp-payee', 'Paid to (optional)', '', lnInput('ln-sp-payee', 'e.g. an exchange, a person')) +
-    lnField('ln-sp-fee', 'On-chain fee (sats)', 'Split over the lines by their amounts unless you edit the split.', lnInput('ln-sp-fee', 'e.g. 700', 'numeric')) +
     '</div>' +
     // Close
     '<div data-ln-for="close">' +
@@ -152,6 +156,10 @@ function buildChannelPanel() {
       syncChannelPanel(true);
     });
   });
+  ['ln-fee-mode', 'ln-sp-fee-mode'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', lnLinesChanged);
+  });
   ['ln-funder', 'ln-wallet', 'ln-dir', 'ln-channel', 'ln-cl-kind', 'ln-nd-node', 'ln-nd-kind'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.addEventListener('change', function () { syncChannelPanel(id === 'ln-channel' || id === 'ln-dir' || id === 'ln-nd-node'); });
@@ -160,7 +168,7 @@ function buildChannelPanel() {
     var el = document.getElementById(id);
     if (el) { el.addEventListener('change', lnLinesChanged); el.addEventListener('input', lnLinesChanged); }
   });
-  ['ln-chainfee', 'ln-sp-fee', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-lnfee', 'ln-peeramt', 'ln-nd-total'].forEach(function (id) {
+  ['ln-total', 'ln-sp-total', 'ln-chainfee', 'ln-sp-fee', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-lnfee', 'ln-peeramt', 'ln-nd-total'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.addEventListener('input', lnLinesChanged);
   });
@@ -186,8 +194,7 @@ function buildChannelPanel() {
   });
   Array.prototype.forEach.call(p.querySelectorAll('[data-ln-split]'), function (b) {
     b.addEventListener('click', function () {
-      var key = b.getAttribute('data-ln-split');
-      var k = key === 'splice-out' ? 'splice' : key;
+      var k = b.getAttribute('data-ln-split');
       lnSplitManual[k] = !lnSplitManual[k];
       lnLinesChanged();
     });
@@ -278,7 +285,9 @@ function syncChannelPanel(prefill) {
   var fresh = acc && !editing && lnDefaultsFor !== acc.id;
   if (fresh) {
     lnDefaultsFor = acc.id;
-    lnSplitManual = { open: false, splice: false, close: false, node: false };
+    lnSplitManual = { close: false, node: false };
+    uiSetVal('ln-fee-mode', 'first');
+    uiSetVal('ln-sp-fee-mode', 'first');
     ['ln-lines', 'ln-sp-lines', 'ln-sp-out', 'ln-cl-lines', 'ln-nd-lines'].forEach(function (id) { var c = document.getElementById(id); if (c) c.innerHTML = ''; });
     lnCloseRowsFor = null;
     uiSetVal('ln-cl-dest', acc.id);
@@ -290,6 +299,11 @@ function syncChannelPanel(prefill) {
   var self = funder !== 'peer';
   if (isOpen && self && acc && !lnRows('ln-lines').length) lnAddFundingRow('ln-lines', { accountId: acc.id }, { channelId: null });
   lnShow('ln-lines-row', isOpen && self);
+  lnShow('ln-total-row', isOpen && self);
+  ['ln-fee-mode', 'ln-sp-fee-mode'].forEach(function (id) {
+    var sel = document.getElementById(id);
+    if (sel && sel.options[0] && acc) sel.options[0].textContent = acc.name + ' (the account you are on)';
+  });
   var wallets = acc ? lightningWalletsOf(st, acc.id).filter(function (w) { return lightningWalletStatus(w) !== 'archived' && !w.lightning.custodial; }) : [];
   lnFillSelect('ln-wallet', wallets.map(function (w) { return [w.id, w.name]; }).concat([['__new', '+ New Lightning wallet']]), true);
   var wSel = document.getElementById('ln-wallet');
@@ -319,6 +333,7 @@ function syncChannelPanel(prefill) {
     lnAddOutRow('ln-sp-out', { walletId: mine, accountId: mw && mw.lightning ? mw.lightning.parentId : '' }, owners);
   }
   lnShow('ln-sp-lines-row', isSplice && dir === 'in');
+  lnShow('ln-sp-total-row', isSplice && dir === 'in');
   lnShow('ln-sp-out-row', isSplice && dir === 'out');
   var outside = lnRows('ln-sp-out').some(function (r) { return lnRowVal(r, 'ln-line-dest') === ''; });
   lnShow('ln-sp-payee-row', isSplice && dir === 'out' && outside);
@@ -412,22 +427,33 @@ function lnPrefillClose(st) {
   uiSetVal('ln-cl-leaves', only ? btcToSatsText(exactNumOrStr(total, LIGHTNING_DECIMALS)) : '');
 }
 
+// The last automatic fill of funding lines: { total, sum, missing } (msat)
+// or null when no amount was typed.
+var lnFillCheck = null;
+
 // Any typed value changed: refresh the computed splits, then the preview.
 function lnLinesChanged() {
   var st = peekState();
   var date = lnParseDate('ln-date');
   var day = date && date !== 'bad' ? date : todayStr();
   try {
+    lnFillCheck = null;
+    var edit = lnFormEdit;
     if (lnFormAction === 'open') {
-      lnSyncFeeSplit('open', 'ln-lines', [{ id: 'ln-chainfee', cls: 'ln-line-fee', unit: 1000n }, { id: 'ln-lnfee', cls: 'ln-line-lnfee' }]);
+      lnFillCheck = lnAutoFill('ln-lines', { totalId: 'ln-total', feeId: 'ln-chainfee', modeId: 'ln-fee-mode', date: day, channelId: edit ? edit.channelId : null,
+        skip: edit ? function (t) { return t.channel && t.channel.channelId === edit.channelId && (t.channel.action === 'open' || t.channel.action === 'fee'); } : null });
+      lnSyncFeeSplit(lnFeeMode('ln-fee-mode'), 'ln-lines', [{ id: 'ln-chainfee', cls: 'ln-line-fee', unit: 1000n }, { id: 'ln-lnfee', cls: 'ln-line-lnfee' }]);
+      lnShow('ln-fee-mode-row', uiVal('ln-funder', 'self') !== 'peer' && lnRows('ln-lines').length > 1);
     } else if (lnFormAction === 'splice') {
-      if (uiVal('ln-dir', 'in') === 'in') lnSyncFeeSplit('splice', 'ln-sp-lines', [{ id: 'ln-sp-fee', cls: 'ln-line-fee', unit: 1000n }]);
-      else lnSyncFeeSplit('splice', 'ln-sp-out', [{ id: 'ln-sp-fee', cls: 'ln-line-fee', unit: 1000n }]);
-      var sb = document.querySelector('[data-ln-split="splice-out"]');
-      var si = document.querySelector('[data-ln-split="splice"]');
-      if (sb && si) { sb.hidden = si.hidden || uiVal('ln-dir', 'in') === 'in'; if (uiVal('ln-dir', 'in') === 'out') { sb.hidden = lnRows('ln-sp-out').length < 2; sb.textContent = si.textContent; sb.setAttribute('aria-pressed', si.getAttribute('aria-pressed')); } }
+      var spIn = uiVal('ln-dir', 'in') === 'in';
+      if (spIn) {
+        lnFillCheck = lnAutoFill('ln-sp-lines', { totalId: 'ln-sp-total', feeId: 'ln-sp-fee', modeId: 'ln-sp-fee-mode', date: day, noLnFee: true, channelId: lnVal('ln-channel'),
+          skip: edit && edit.spliceId ? function (t) { return t.channel && t.channel.spliceId === edit.spliceId; } : null });
+      }
+      lnSyncFeeSplit(lnFeeMode('ln-sp-fee-mode'), spIn ? 'ln-sp-lines' : 'ln-sp-out', [{ id: 'ln-sp-fee', cls: 'ln-line-fee', unit: 1000n }]);
+      lnShow('ln-sp-fee-mode-row', lnRows(spIn ? 'ln-sp-lines' : 'ln-sp-out').length > 1);
       var outside = lnRows('ln-sp-out').some(function (r) { return lnRowVal(r, 'ln-line-dest') === ''; });
-      lnShow('ln-sp-payee-row', uiVal('ln-dir', 'in') === 'out' && outside);
+      lnShow('ln-sp-payee-row', !spIn && outside);
     } else if (lnFormAction === 'close') {
       if (lnRows('ln-cl-lines').length) lnSyncCloseSplit(st, 'ln-cl-lines', lnVal('ln-channel'), day);
     } else if (lnFormAction === 'node') {
@@ -455,6 +481,12 @@ function lnPreview() {
         if (cost < 0n) txt = lnSats(-cost) + ' more came back than the channel held — booked as income.';
         else if (l > 0n && a === 0n) txt = 'Nothing came back: the ' + lnSats(l) + ' are booked as lost.';
       } else uiSetVal('ln-cl-cost', '');
+    } else if (lnFillCheck && (lnFormAction === 'open' || (lnFormAction === 'splice' && uiVal('ln-dir', 'in') === 'in'))) {
+      var fc = lnFillCheck;
+      var feeTxt = lnSatsMsat(lnVal(lnFormAction === 'open' ? 'ln-chainfee' : 'ln-sp-fee'), true) || 0n;
+      if (fc.missing === 0n) txt = 'Matches the transaction: ' + lnSats(fc.total) + (feeTxt ? ' + ' + lnSats(feeTxt) + ' fee' : '') + '.';
+      else if (fc.missing > 0n) txt = lnSats(fc.missing) + ' still need an account — no other account holds enough. Add one or change the amounts.';
+      else txt = 'The accounts add up to ' + lnSats(-fc.missing) + ' more than the amount.';
     } else if (lnFormAction === 'open' && uiVal('ln-funder', 'self') !== 'peer') {
       var rows = lnReadFundingLines('ln-lines');
       if (rows.length === 1) {
@@ -507,7 +539,7 @@ function syncChannelMode(on) {
 }
 
 function lnResetPanel() {
-  ['ln-wallet-name', 'ln-chainfee', 'ln-peeramt', 'ln-lnfee', 'ln-peer', 'ln-node', 'ln-sp-payee', 'ln-sp-fee',
+  ['ln-total', 'ln-sp-total', 'ln-wallet-name', 'ln-chainfee', 'ln-peeramt', 'ln-lnfee', 'ln-peer', 'ln-node', 'ln-sp-payee', 'ln-sp-fee',
     'ln-cl-avail', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-cl-cost', 'ln-txid', 'ln-vout', 'ln-scid', 'ln-cl-txid', 'ln-note',
     'ln-nd-from', 'ln-nd-to', 'ln-nd-total'].forEach(function (id) { uiSetVal(id, ''); });
   uiSetVal('ln-funder', 'self');
@@ -515,11 +547,14 @@ function lnResetPanel() {
   uiSetVal('ln-cl-kind', 'coop');
   uiSetVal('ln-cl-by', 'self');
   uiSetVal('ln-nd-kind', 'routing');
+  uiSetVal('ln-fee-mode', 'first');
+  uiSetVal('ln-sp-fee-mode', 'first');
+  lnFillCheck = null;
   ['ln-wallet', 'ln-cl-dest', 'ln-channel', 'ln-nd-node'].forEach(function (id) { var el = document.getElementById(id); if (el) el.value = ''; });
   ['ln-lines', 'ln-sp-lines', 'ln-sp-out', 'ln-cl-lines', 'ln-nd-lines'].forEach(function (id) { var c = document.getElementById(id); if (c) c.innerHTML = ''; });
   ['ln-chainfee', 'ln-lnfee', 'ln-sp-fee', 'ln-cl-leaves', 'ln-cl-arrives', 'ln-nd-total'].forEach(function (id) { var el = document.getElementById(id); if (el) { el.readOnly = false; el.tabIndex = 0; } });
   uiSetVal('ln-date', todayDmy());
-  lnSplitManual = { open: false, splice: false, close: false, node: false };
+  lnSplitManual = { close: false, node: false };
   lnCloseRowsFor = null;
   lnFormEdit = null;
   lnFormAction = 'open';
@@ -591,18 +626,18 @@ function lnFillEdit(edit) {
     });
     var chainTot = lines.reduce(function (a, l) { return a + l.fee; }, 0n);
     var lnTot = ch.funder === 'peer' ? fees.reduce(function (a, t) { return a + abs(walletDelta(t)); }, 0n) : lines.reduce(function (a, l) { return a + l.lnFee; }, 0n);
-    // Manual split when the stored fees are not the automatic split.
-    var autoChain = lightningSplit(chainTot, lines.map(function (l) { return l.amount; }), 1000n);
-    var autoLn = lightningSplit(lnTot, lines.map(function (l) { return l.amount; }), lnUnitFor(lnTot));
-    lnSplitManual.open = lines.some(function (l, i) { return l.fee !== autoChain[i] || l.lnFee !== autoLn[i]; });
+    // Who paid the fees, as stored: the first line, by parts, or typed.
+    uiSetVal('ln-fee-mode', lnStoredFeeMode(lines, [['fee', chainTot, 1000n], ['lnFee', lnTot, lnUnitFor(lnTot)]]));
     var c = document.getElementById('ln-lines');
     if (c) c.innerHTML = '';
     lines.forEach(function (l) {
-      lnAddFundingRow('ln-lines', { accountId: l.accountId, walletId: l.walletId, amountSats: lnMsatText(l.amount),
+      lnAddFundingRow('ln-lines', { typed: true, accountId: l.accountId, walletId: l.walletId, amountSats: lnMsatText(l.amount),
         feeSats: l.fee ? lnMsatText(l.fee) : '', lnFeeSats: l.lnFee ? lnMsatText(l.lnFee) : '' }, { channelId: ch.id });
     });
     uiSetVal('ln-chainfee', chainTot ? lnMsatText(chainTot) : '');
     uiSetVal('ln-lnfee', lnTot ? lnMsatText(lnTot) : '');
+    var amtTot = lines.reduce(function (x, l) { return x + l.amount; }, 0n);
+    uiSetVal('ln-total', amtTot ? lnMsatText(amtTot) : '');
     var noteRec = opens[0];
     uiSetVal('ln-note', noteRec ? (noteRec.note || '') : (ch.note || ''));
     if (lnPresent(ch.peerAmount)) uiSetVal('ln-peeramt', btcToSatsText(ch.peerAmount));
@@ -629,16 +664,19 @@ function lnFillEdit(edit) {
       amts.push(amt);
       feesL.push(fee);
       if (sp.direction === 'in') {
-        lnAddFundingRow('ln-sp-lines', { accountId: r.accountId, walletId: r.channel.walletId, amountSats: lnMsatText(amt), feeSats: fee ? lnMsatText(fee) : '' }, { noLnFee: true, channelId: ch.id });
+        lnAddFundingRow('ln-sp-lines', { typed: true, accountId: r.accountId, walletId: r.channel.walletId, amountSats: lnMsatText(amt), feeSats: fee ? lnMsatText(fee) : '' }, { noLnFee: true, channelId: ch.id });
       } else {
         var o = transferOutputsOf(r)[0] || {};
         lnAddOutRow('ln-sp-out', { walletId: r.channel.walletId, accountId: o.toAccountId || '', amountSats: lnMsatText(amt), feeSats: fee ? lnMsatText(fee) : '' }, owners);
         if (!o.toAccountId) uiSetVal('ln-sp-payee', o.label || '');
       }
     });
-    var autoF = lightningSplit(feeTot, amts, 1000n);
-    lnSplitManual.splice = feesL.some(function (f, i) { return f !== autoF[i]; });
+    uiSetVal('ln-sp-fee-mode', lnStoredFeeMode(amts.map(function (a, i) { return { amount: a, fee: feesL[i] }; }), [['fee', feeTot, 1000n]]));
     uiSetVal('ln-sp-fee', feeTot ? lnMsatText(feeTot) : '');
+    if (sp.direction === 'in') {
+      var spTot = amts.reduce(function (x, a) { return x + a; }, 0n);
+      uiSetVal('ln-sp-total', spTot ? lnMsatText(spTot) : '');
+    }
     if (srecs[0]) uiSetVal('ln-note', srecs[0].note || '');
     uiSetVal('ln-txid', sp.fundingTxid || '');
     uiSetVal('ln-vout', lnPresent(sp.fundingVout) ? String(sp.fundingVout) : '');
@@ -672,6 +710,20 @@ function lnFillEdit(edit) {
     var cr = recs.filter(function (t) { return t.channel.action === 'close' && t.type === 'transfer'; })[0];
     if (cr) uiSetVal('ln-note', cr.note || '');
   }
+}
+
+// The fee mode stored lines show: 'first' when the first line paid every
+// fee, 'share' when the fees follow the parts, else 'manual'.
+// keys: [[lineKey, total, unit], ...]
+function lnStoredFeeMode(lines, keys) {
+  if (lines.length < 2) return 'first';
+  var first = keys.every(function (k) { return lines.every(function (l, i) { return (l[k[0]] || 0n) === (i === 0 ? k[1] : 0n); }); });
+  if (first) return 'first';
+  var share = keys.every(function (k) {
+    var parts = lightningSplit(k[1], lines.map(function (l) { return l.amount; }), k[2]);
+    return lines.every(function (l, i) { return (l[k[0]] || 0n) === parts[i]; });
+  });
+  return share ? 'share' : 'manual';
 }
 
 function lnFillNodeEdit(st, edit) {
@@ -711,6 +763,21 @@ function lnParseDate(id) {
   return parseDateInput(raw) || 'bad';
 }
 
+function lnFeeSplitOf(selectId) {
+  var m = lnFeeMode(selectId);
+  return m === 'share' ? 'auto' : m;
+}
+
+// With the transaction's amount typed, the lines must add up to it.
+function lnFillMismatch() {
+  lnLinesChanged();
+  var fc = lnFillCheck;
+  if (!fc || fc.missing === 0n) return null;
+  return fc.missing > 0n
+    ? lnSats(fc.missing) + ' of the ' + lnSats(fc.total) + ' have no account yet: add an account or change the amounts.'
+    : 'The accounts add up to ' + lnSats(fc.sum) + ', but the amount is ' + lnSats(fc.total) + '.';
+}
+
 // Save: runs the operation on a fresh copy and saves it, or shows the error.
 function submitLightningChannel() {
   if (tradeSubmitBusy) return;
@@ -728,7 +795,7 @@ function submitLightningChannel() {
     var walletPick = uiVal('ln-wallet', '__new');
     var inp = {
       parentId: acc.id, channelId: edit ? edit.channelId : undefined, funder: funder, date: date,
-      onchainFeeSats: lnVal('ln-chainfee'), lnFeeSats: lnVal('ln-lnfee'), feeSplit: lnSplitManual.open ? 'manual' : 'auto',
+      onchainFeeSats: lnVal('ln-chainfee'), lnFeeSats: lnVal('ln-lnfee'), feeSplit: lnFeeSplitOf('ln-fee-mode'),
       peerAmountSats: lnVal('ln-peeramt'), peer: lnVal('ln-peer'), node: lnVal('ln-node'),
       fundingTxid: lnVal('ln-txid'), fundingVout: lnVal('ln-vout'), scid: lnVal('ln-scid'), note: note
     };
@@ -736,17 +803,21 @@ function submitLightningChannel() {
       if (!edit && walletPick && walletPick !== '__new') inp.walletId = walletPick;
       inp.newWalletName = lnVal('ln-wallet-name');
     } else {
+      var miss = lnFillMismatch();
+      if (miss) { tradeFormError(miss); return; }
       inp.lines = lnReadFundingLines('ln-lines');
-      if (!lnSplitManual.open) inp.lines.forEach(function (l) { delete l.feeSats; delete l.lnFeeSats; });
+      if (inp.feeSplit !== 'manual') inp.lines.forEach(function (l) { delete l.feeSats; delete l.lnFeeSats; });
     }
     res = lightningOpenChannel(st, inp);
   } else if (lnFormAction === 'splice') {
     var dir = uiVal('ln-dir', 'in');
+    if (dir === 'in') { var missSp = lnFillMismatch(); if (missSp) { tradeFormError(missSp); return; } }
+    var spMode = lnFeeSplitOf('ln-sp-fee-mode');
     var sl = dir === 'in' ? lnReadFundingLines('ln-sp-lines') : lnReadOutLines('ln-sp-out');
-    if (!lnSplitManual.splice) sl.forEach(function (l) { delete l.feeSats; });
+    if (spMode !== 'manual') sl.forEach(function (l) { delete l.feeSats; });
     res = lightningSpliceChannel(st, {
       channelId: edit ? edit.channelId : lnVal('ln-channel'), spliceId: edit ? edit.spliceId : undefined,
-      date: date, direction: dir, lines: sl, onchainFeeSats: lnVal('ln-sp-fee'), feeSplit: lnSplitManual.splice ? 'manual' : 'auto',
+      date: date, direction: dir, lines: sl, onchainFeeSats: lnVal('ln-sp-fee'), feeSplit: spMode,
       payee: lnVal('ln-sp-payee'), fundingTxid: lnVal('ln-txid'), fundingVout: lnVal('ln-vout'), scid: lnVal('ln-scid'), note: note
     });
   } else if (lnFormAction === 'close') {

@@ -73,12 +73,37 @@ const TX = 'ab'.repeat(32), TX2 = 'cd'.repeat(32), TX3 = 'ef'.repeat(32);
   // --- One channel of 1,000,000 sats from two accounts ---
   // Neither Spending (700,000) nor Savings (500,000) could fund it alone.
   await go('/account/spend');
+  // Pasting the transaction's amount fills the accounts: the one you are on
+  // first (it pays the fee by default), then the next ones.
+  await page.evaluate(() => openChannelForm('spend', { action: 'open' }));
+  await setv('ln-date', '01/02/2026');
+  await page.fill('#ln-chainfee', '1500');
+  await page.fill('#ln-total', '1300000');
+  const filled = () => page.$$eval('#ln-lines .ln-line', rs => rs.map(r => [r.querySelector('.ln-line-acc').value, r.querySelector('.ln-line-amt').value, r.querySelector('.ln-line-fee').value]));
+  assert.deepEqual(await filled(), [['spend', '698500', '1500'], ['save', '500000', ''], ['kids', '101500', '']]);
+  assert.match(await page.textContent('#ln-preview'), /Matches the transaction: 1,300,000 sats \+ 1,500 sats fee/);
+  assert.match(await page.$eval('#ln-fee-mode', e => e.options[0].textContent), /^Spending \(the account you are on\)/);
+  // A typed amount stays; the lines after it take the rest.
+  await page.fill(row('ln-lines', 1) + '.ln-line-amt', '600000');
+  assert.deepEqual(await filled(), [['spend', '600000', '1500'], ['save', '500000', ''], ['kids', '200000', '']]);
+  // More than all accounts hold: the save is refused with what is missing.
+  await page.fill('#ln-total', '1800000');
+  assert.match(await page.textContent('#ln-preview'), /still need an account/);
+  await page.fill('#ln-txid', TX3);
+  await save();
+  assert.match(await formError(), /have no account yet/);
+  assert.equal((await stored()).trades.some(t => t.channel), false, 'nothing saved');
+  await page.evaluate(() => closeDialog('trade-dialog'));
+
+  // Typing each account's part (no amount pasted), fee split by the parts.
   await page.evaluate(() => openChannelForm('spend', { action: 'open' }));
   await page.fill(row('ln-lines', 1) + '.ln-line-amt', '600000');
   await page.click('#ln-add-line');
   assert.equal(await page.inputValue(row('ln-lines', 2) + '.ln-line-acc'), 'save', 'the next line offers the next account');
   await page.fill(row('ln-lines', 2) + '.ln-line-amt', '400000');
   await page.fill('#ln-chainfee', '1500');
+  assert.deepEqual(await page.$$eval('#ln-lines .ln-line-fee', s => s.map(x => [x.value, x.readOnly])), [['1500', true], ['', true]], 'by default the account you are on pays the fee');
+  await page.selectOption('#ln-fee-mode', 'share');
   assert.deepEqual(await page.$$eval('#ln-lines .ln-line-fee', s => s.map(x => [x.value, x.readOnly])), [['900', true], ['600', true]], 'the fee splits by the parts');
   await page.fill('#ln-peer', 'ACINQ');
   await page.fill('#ln-node', 'Home');

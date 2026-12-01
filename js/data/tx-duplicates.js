@@ -49,9 +49,18 @@ function txidDupKeyOfTrade(t, kindById) {
   return txidDupKey(t.symbol, t.txid, t.accountId, kindById);
 }
 
-// Records count once per swap: both legs of one swap are one record.
+// Records count once per swap: both legs of one swap are one record. The
+// records of one Lightning channel event (a channel funded or closed for
+// several accounts: one leg per account, one transaction) are one record too.
 function txidDupUnit(t) {
-  return (typeof t.swapId === 'string' && t.swapId !== '') ? 's:' + t.swapId : 'r:' + t.id;
+  if (typeof t.swapId === 'string' && t.swapId !== '') return 's:' + t.swapId;
+  var c = t.channel;
+  if (c && typeof c === 'object' && typeof c.channelId === 'string' && c.channelId !== '') {
+    var ev = (c.action === 'open' || c.action === 'fee') ? 'open'
+      : (c.action === 'close' || c.action === 'close-surplus') ? 'close' : 'splice:' + String(c.spliceId || '');
+    return 'c:' + c.channelId + ':' + ev;
+  }
+  return 'r:' + t.id;
 }
 
 // Index of every duplicate group in a state: byKey[key] = [trade, ...] and
