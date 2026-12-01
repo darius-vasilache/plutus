@@ -76,6 +76,10 @@ function isValidImportTrade(t, accountIds, accounts) {
   if (!isValidTxid(t.txid)) return false;
   // Lightning channel link (js/data/lightning.js): optional, well-formed.
   if (!isValidChannelLink(t.channel)) return false;
+  // Lightning node share (routing income / rebalancing fee): optional, never
+  // on a channel record.
+  if (!isValidLnGroup(t.lnGroup, t.type)) return false;
+  if (t.lnGroup && (t.channel || String(t.symbol).trim().toUpperCase() !== 'BTC')) return false;
   // attachment (invoice/receipt) is optional metadata; plain trades without
   // it must keep validating — when present it must be well-formed
   if (t.attachment !== undefined && t.attachment !== null && !isValidAttachment(t.attachment)) return false;

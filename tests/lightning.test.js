@@ -191,6 +191,50 @@ assert.equal(C.isValidImportTrade(tr, ['btc', 'w1'], loaded.accounts), true);
 assert.equal(C.isValidImportTrade(Object.assign({}, tr, { channel: { walletId: 'w1' } }), ['btc', 'w1'], loaded.accounts), false);
 assert.equal(C.isValidImportTrade({ type: 'buy', symbol: 'BTC', date: '2026-03-01', qty: 1, total: 100, currency: 'EUR', accountId: 'btc' }, ['btc']), true, 'plain buys still validate');
 
+// Node labels and node-share tags.
+assert.equal(C.isValidLightningChannel(chan('c', { node: 'Home node' })), true);
+assert.equal(C.isValidLightningChannel(chan('c', { node: 'x'.repeat(81) })), false, 'node labels are capped');
+assert.equal(C.normalizeLightningChannel(chan('c', { node: '  Home  ' })).node, 'Home');
+assert.equal(C.normalizeLightningChannel(chan('c', { node: '  ' })).node, undefined, 'a blank node label is dropped');
+const grp = { id: 'g1', kind: 'routing', node: 'Home', from: '2026-03-01', to: '2026-03-31' };
+assert.equal(C.isValidLnGroup(undefined), true);
+assert.equal(C.isValidLnGroup(grp, 'income'), true);
+assert.equal(C.isValidLnGroup(grp, 'expense'), false, 'routing shares are income');
+assert.equal(C.isValidLnGroup({ id: 'g', kind: 'rebalance', node: '' }, 'expense'), true);
+assert.equal(C.isValidLnGroup({ id: 'g', kind: 'tips' }), false);
+assert.equal(C.isValidLnGroup({ id: '', kind: 'routing' }), false);
+assert.equal(C.isValidLnGroup(Object.assign({}, grp, { from: '2026-04-01' })), false, 'a period runs forward');
+const rout = { type: 'income', symbol: 'BTC', date: '2026-03-31', qty: 0.00000905, total: 0, currency: 'EUR', accountId: 'w1', lnGroup: grp };
+assert.equal(C.isValidImportTrade(rout, ['btc', 'w1'], loaded.accounts), true);
+assert.equal(C.isValidImportTrade(Object.assign({}, rout, { type: 'expense' }), ['btc', 'w1'], loaded.accounts), false);
+assert.equal(C.isValidImportTrade(Object.assign({}, rout, { symbol: 'ETH' }), ['btc', 'w1'], loaded.accounts), false, 'node shares are BTC');
+assert.equal(C.isValidImportTrade(Object.assign({}, rout, { channel: { walletId: 'w1', channelId: 'c1', action: 'fee' } }), ['btc', 'w1'], loaded.accounts), false);
+
+// Shared channels: the host keeps the entry, members take part through
+// the records linked to it.
+{
+  const host = wallet('wa', [chan('cs', { node: 'Home' }), chan('co', { fundingVout: 5, close: { at: '2026-04-01', kind: 'coop', by: 'self' } })]);
+  const member = acc('wb', 'BTC', { lightning: { parentId: 'cold', channels: [] } });
+  const sst = {
+    accounts: [onchain, acc('cold', 'BTC'), host, member],
+    trades: [
+      { id: 'o1', type: 'transfer', symbol: 'BTC', date: '2026-03-01', qty: 0.006, accountId: 'btc', toAccountId: 'wa', channel: { walletId: 'wa', channelId: 'cs', action: 'open' } },
+      { id: 'o2', type: 'transfer', symbol: 'BTC', date: '2026-03-02', qty: 0.004, accountId: 'cold', toAccountId: 'wb', channel: { walletId: 'wb', channelId: 'cs', action: 'open' } }
+    ]
+  };
+  assert.deepEqual(J(C.lightningChannelWalletIds(sst, 'wa', 'cs')), ['wa', 'wb']);
+  assert.deepEqual(J(C.lightningWalletChannels(sst, member).map(e => [e.host.id, e.channel.id, e.since])), [['wa', 'cs', '2026-03-02']]);
+  assert.equal(C.lightningWalletChannels(sst, host).length, 2);
+  assert.equal(C.lightningWalletStartDate(member, sst), '2026-03-02', 'a member takes part from its first record');
+  assert.equal(C.lightningWalletStartDate(member), null, 'without the state only hosted channels count');
+  assert.equal(C.lightningWalletStatus(member, '2026-05-01', sst), 'active');
+  assert.equal(C.lightningWalletEndDate(member, sst), null);
+  host.lightning.channels[0].close = { at: '2026-05-01', kind: 'coop', by: 'peer' };
+  assert.equal(C.lightningWalletStatus(member, '2026-05-02', sst), 'closed', 'the shared channel closed');
+  assert.equal(C.lightningWalletEndDate(member, sst), '2026-05-01');
+  assert.deepEqual(J(C.lightningNodes(sst)).sort(), ['', 'Home']);
+}
+
 // --- Channel bookkeeping ---
 function freshState() {
   return {
