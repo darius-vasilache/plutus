@@ -601,6 +601,30 @@ assert.equal(d.get('b'), 1000000n);
   assert.match(String(C.lightningOpenChannel(base(), { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX4, feeSplit: 'manual',
     lines: [{ accountId: 'btc', amountSats: '1000', feeSats: '1.5' }] }).error), /whole sats/);
 
+  // The opener pays the whole fee ('first').
+  let sfirst = base();
+  r = C.lightningOpenChannel(sfirst, { parentId: 'btc', funder: 'self', date: '2026-02-01', fundingTxid: TX4, feeSplit: 'first',
+    lines: lines('600000', '400000'), onchainFeeSats: '1500', lnFeeSats: '1000' });
+  assert.equal(r.error, undefined, r.error);
+  assert.equal(bal(sfirst, 'cold'), sats(100000), 'cold pays no fee');
+  assert.equal(bal(sfirst, 'btc'), sats(100000000 - 601500));
+  assert.equal(bal(sfirst, wOf(sfirst, 'cold')[0].id), sats(400000));
+  assert.equal(bal(sfirst, wOf(sfirst, 'btc')[0].id), sats(599000));
+
+  // What an account can still put in on a date: its lowest balance from then on.
+  {
+    const T = [
+      { id: 'x1', type: 'buy', symbol: 'BTC', qty: 0.01, total: 1, currency: 'EUR', date: '2026-01-01', accountId: 'a' },
+      { id: 'x2', type: 'sell', symbol: 'BTC', qty: 0.004, total: 1, currency: 'EUR', date: '2026-03-01', accountId: 'a' },
+      { id: 'x3', type: 'buy', symbol: 'BTC', qty: 0.002, total: 1, currency: 'EUR', date: '2026-04-01', accountId: 'a' }
+    ];
+    assert.equal(C.lightningAvailableAt(T, 'a', '2026-02-01'), sats(600000), 'a later sale holds part of today’s balance back');
+    assert.equal(C.lightningAvailableAt(T, 'a', '2026-03-15'), sats(600000));
+    assert.equal(C.lightningAvailableAt(T, 'a', '2026-05-01'), sats(800000));
+    assert.equal(C.lightningAvailableAt(T, 'a', '2025-12-01'), 0n);
+    assert.equal(C.lightningAvailableAt(T, 'a', '2026-02-01', t => t.id === 'x2'), sats(1000000), 'skipped records do not count');
+  }
+
   // Splice in from cold: into cold's existing share; splice out from it.
   r = C.lightningSpliceChannel(s, { channelId: SH, date: '2026-03-01', direction: 'in', fundingTxid: TX4, fundingVout: '0',
     lines: [{ accountId: 'cold', amountSats: '50000' }], onchainFeeSats: '500' });
