@@ -10,13 +10,18 @@ var _textMeasureContext = null;
 
 // Measure an unclipped copy: some browsers clamp both Range bounds and
 // scrollWidth to the ellipsis, even when the text itself continues.
-function isVisuallyCut(el) {
+// `stopAt` + `outer` (optional, used by the facts-strip fit): walk only up
+// to `stopAt` and take the clip of everything above it from `outer`
+// ({left, right}, see clipBoxAbove), which is the same for every cell of a
+// strip — one ancestor walk per strip instead of one per cell.
+function isVisuallyCut(el, stopAt, outer) {
   if (!el) return false;
   try {
     var rect = el.getBoundingClientRect();
     if (!(rect.width > 0)) return false;
     var left = rect.left, right = rect.right;
-    for (var node = el; node && node.nodeType === 1; node = node.parentElement) {
+    var end = (stopAt && outer) ? stopAt.parentElement : null;
+    for (var node = el; node && node.nodeType === 1 && node !== end; node = node.parentElement) {
       var style = window.getComputedStyle(node);
       var overflow = style.overflowX;
       if (node === el || overflow === 'hidden' || overflow === 'clip' || overflow === 'scroll' || overflow === 'auto') {
@@ -25,6 +30,10 @@ function isVisuallyCut(el) {
         left = Math.max(left, clipLeft);
         right = Math.min(right, clipLeft + node.clientWidth);
       }
+    }
+    if (end && outer) {
+      left = Math.max(left, outer.left);
+      right = Math.min(right, outer.right);
     }
     var visibleWidth = Math.max(0, right - left);
     var fullWidth = textRunWidth(el);
@@ -35,6 +44,22 @@ function isVisuallyCut(el) {
 
 function isTrimmed(el) {
   return isVisuallyCut(el);
+}
+
+// The horizontal clip of every clipping ancestor of `el` (not `el` itself):
+// what isVisuallyCut would intersect above it.
+function clipBoxAbove(el) {
+  var left = -Infinity, right = Infinity;
+  for (var node = el ? el.parentElement : null; node && node.nodeType === 1; node = node.parentElement) {
+    var overflow = window.getComputedStyle(node).overflowX;
+    if (overflow === 'hidden' || overflow === 'clip' || overflow === 'scroll' || overflow === 'auto') {
+      var box = node.getBoundingClientRect();
+      var clipLeft = box.left + node.clientLeft;
+      left = Math.max(left, clipLeft);
+      right = Math.min(right, clipLeft + node.clientWidth);
+    }
+  }
+  return { left: left, right: right };
 }
 
 // Discoverability for tap-for-info rows: an ⓘ badge on the label that
@@ -184,104 +209,156 @@ function textRunWidth(el) {
   return Math.max(isFinite(rangeWidth) ? rangeWidth : 0, isFinite(canvasWidth) ? canvasWidth : 0);
 }
 
-function fitTradeFactsRows(strip) {
-  if (!strip) return;
-  var rows = strip.querySelectorAll('.stat-row');
-  var qtys = [];
-  var i, row, lab, v, txt;
-  // The captions are the strip's contract: every label shows in full and
-  // the squeeze is paid by the data cells (Note, Rate, Amount) instead of
-  // clipping words like 'Exec. price' or 'Fee'. Pin each cell's min-width
-  // to its caption's natural width — plus the ⓘ slot while the badge is
-  // hidden, so it can never re-cut the caption when it surfaces.
-  for (i = 0; i < rows.length; i++) {
-    row = rows[i];
-    lab = row.querySelector('.stat-label');
-    if (!lab) continue;
-    var labW = textRunWidth(lab);
-    if (!(labW > 0)) continue;
-    var dotEl = lab.querySelector('.info-dot');
-    var dotPad = (dotEl && !dotEl.offsetWidth) ? 14 : 0;
-    var want = Math.ceil(labW) + dotPad + 1;
-    if (parseFloat(row.style.minWidth || '') !== want) row.style.minWidth = want + 'px';
+// Fits every facts strip on the page in phases: (1) read what each strip
+// needs, (2) write it, (3) read which strips now fit, (4) cut digits only
+// in the strips that still overflow. Reading and writing per strip in turn
+// forced a full page layout for every record card (about half of an account
+// view repaint with a large ledger); the phases need one layout for all of
+// them, plus one per ladder step of a strip that really overflows. The
+// decisions per strip are the same as before.
+function fitTradeFactsStrips(strips) {
+  var list = [];
+  var i;
+  for (i = 0; i < strips.length; i++) if (strips[i]) list.push(factsStripMeasure(strips[i]));
+  for (i = 0; i < list.length; i++) factsStripWrite(list[i]);
+  var active = [];
+  for (i = 0; i < list.length; i++) {
+    if (list[i].qtys.length && !factsStripFits(list[i])) active.push(list[i]);
   }
-  // Tx is the copyable id: its shortened first…last form must always read
-  // whole — a CSS tail cut would fake hidden characters after the last
-  // block. Pin the cell to the short hash plus the copy glyph, so the
-  // strip takes the room from Note and the amounts instead.
-  var txRowsFit = strip.querySelectorAll('.stat-row.tx-row');
-  for (var txi = 0; txi < txRowsFit.length; txi++) {
-    var txRow = txRowsFit[txi];
-    var txTxt = txRow.querySelector('.stat-val > :first-child');
-    var txW = textRunWidth(txTxt);
-    if (txW > 0) {
-      var txCopy = txRow.querySelector('.tx-copy');
-      var txNeed = Math.ceil(txW) + ((txCopy && txCopy.offsetWidth) ? txCopy.offsetWidth + 6 : 0) + 1;
-      var txMin = parseFloat(txRow.style.minWidth || '') || 0;
-      if (txNeed > txMin) txRow.style.minWidth = txNeed + 'px';
-    }
-  }
-  for (i = 0; i < rows.length; i++) {
-    row = rows[i];
-    lab = row.getAttribute ? (row.getAttribute('data-label') || '') : '';
-    if (!TRADE_FACTS_QTY_LABELS[lab]) continue;
-    v = row.querySelector('.stat-val');
-    if (!v) continue;
-    txt = String(v.textContent || '');
-    if (txt === '' || txt === '—') continue;
-    // Cache the exact DOM string once: the popup reads it after any cut.
-    if (!v.getAttribute('data-full')) v.setAttribute('data-full', txt);
-    qtys.push(v);
-  }
-  if (!qtys.length) return;
-  // Every pass restarts from the exact truth, so a resize can re-fit from
-  // full precision instead of compounding earlier cuts. Restoring also
-  // clears the cut flag: only a cut applied by the ladder below keeps it.
-  for (i = 0; i < qtys.length; i++) {
-    var fv = qtys[i].getAttribute('data-full');
-    if (fv !== null) {
-      qtys[i].textContent = fv;
-      qtys[i].removeAttribute('data-fit-cut');
-    }
-  }
-  // Reset any previous inline note cap; every fact cell shares its space
-  // with the others and truncates its own value independently.
-  var noteRow = strip.querySelector('.stat-row[data-label="Note"]');
-  if (noteRow) noteRow.style.maxWidth = '';
-  function fits() {
-    try {
-      if (strip.scrollWidth > strip.clientWidth + 2) return false;
-      var ls = strip.querySelectorAll('.stat-label');
-      for (var k = 0; k < ls.length; k++) {
-        if (isVisuallyCut(ls[k])) return false;
-      }
-      // Every quantity value must render COMPLETE inside its own cell: a
-      // long string with its tail cut shows data that was trimmed anyway —
-      // the fit prefers a shorter value with the precision marker over a
-      // longer one whose ticker drowns at the cell edge.
-      for (var q = 0; q < qtys.length; q++) {
-        if (isVisuallyCut(qtys[q])) return false;
-      }
-      return true;
-    } catch (e) { return true; }
-  }
-  if (fits()) return;
+  // Phase 4: the digit ladder runs in lockstep over every strip that still
+  // overflows: one digit off each (writes), then one shared measurement
+  // (reads). Each strip takes exactly the steps it would take alone, but the
+  // page lays out once per round instead of once per step of every strip.
   var guard = 64; // digits + headroom — far past the one-decimal floor
-  while (guard-- > 0 && !fits()) {
-    // The longest numeric head yields first: with one quantity column per
-    // card this is simply the amount of the record.
-    var pick = null, pickLen = 0;
-    for (i = 0; i < qtys.length; i++) {
-      var len = String(qtys[i].textContent || '').length;
-      if (len > pickLen) { pickLen = len; pick = qtys[i]; }
-    }
-    if (!pick || !qtyElCutOne(pick)) return;
+  while (active.length && guard-- > 0) {
+    var cut = [];
+    for (i = 0; i < active.length; i++) if (factsStripCutOne(active[i])) cut.push(active[i]);
+    active = [];
+    for (i = 0; i < cut.length; i++) if (!factsStripFits(cut[i])) active.push(cut[i]);
   }
 }
 
+function fitTradeFactsRows(strip) {
+  if (strip) fitTradeFactsStrips([strip]);
+}
+
+// Phase 1 (reads only). The captions are the strip's contract: every label
+// shows in full and the squeeze is paid by the data cells (Note, Rate,
+// Amount) instead of clipping words like 'Exec. price' or 'Fee'. Each cell's
+// min-width is pinned to its caption's natural width — plus the ⓘ slot while
+// the badge is hidden, so it can never re-cut the caption when it surfaces.
+// Tx is the copyable id: its shortened first…last form must always read
+// whole — a CSS tail cut would fake hidden characters after the last
+// block. Its cell is pinned to the short hash plus the copy glyph, so the
+// strip takes the room from Note and the amounts instead.
+function factsStripMeasure(strip) {
+  var ctx = { strip: strip, widths: [], qtys: [], snapshots: [] };
+  var rows = strip.querySelectorAll('.stat-row');
+  var i, row, lab;
+  var plan = [];
+  for (i = 0; i < rows.length; i++) {
+    row = rows[i];
+    var entry = { row: row, want: null, txNeed: null, inline: parseFloat(row.style.minWidth || '') || 0, inlineRaw: parseFloat(row.style.minWidth || '') };
+    lab = row.querySelector('.stat-label');
+    if (lab) {
+      var labW = textRunWidth(lab);
+      if (labW > 0) {
+        var dotEl = lab.querySelector('.info-dot');
+        var dotPad = (dotEl && !dotEl.offsetWidth) ? 14 : 0;
+        entry.want = Math.ceil(labW) + dotPad + 1;
+      }
+    }
+    if (row.classList && row.classList.contains('tx-row')) {
+      var txTxt = row.querySelector('.stat-val > :first-child');
+      var txW = textRunWidth(txTxt);
+      if (txW > 0) {
+        var txCopy = row.querySelector('.tx-copy');
+        entry.txNeed = Math.ceil(txW) + ((txCopy && txCopy.offsetWidth) ? txCopy.offsetWidth + 6 : 0) + 1;
+      }
+    }
+    plan.push(entry);
+  }
+  ctx.widths = plan;
+  for (i = 0; i < rows.length; i++) {
+    row = rows[i];
+    var labName = row.getAttribute ? (row.getAttribute('data-label') || '') : '';
+    if (!TRADE_FACTS_QTY_LABELS[labName]) continue;
+    var v = row.querySelector('.stat-val');
+    if (!v) continue;
+    var txt = String(v.textContent || '');
+    if (txt === '' || txt === '—') continue;
+    ctx.qtys.push(v);
+    ctx.snapshots.push(v.getAttribute('data-full') ? null : txt);
+  }
+  return ctx;
+}
+
+// Phase 2 (writes only): the pinned widths, the exact-text snapshots, and
+// every quantity restored from its exact truth, so a resize can re-fit from
+// full precision instead of compounding earlier cuts (restoring also clears
+// the cut flag: only a cut applied by the ladder keeps it). Any previous
+// inline note cap goes too; every fact cell shares its space with the others
+// and truncates its own value independently.
+function factsStripWrite(ctx) {
+  var i;
+  for (i = 0; i < ctx.widths.length; i++) {
+    var e = ctx.widths[i];
+    var cur = e.inlineRaw;
+    var curNum = e.inline;
+    if (e.want !== null) {
+      if (cur !== e.want) e.row.style.minWidth = e.want + 'px';
+      curNum = e.want;
+    }
+    if (e.txNeed !== null && e.txNeed > curNum) e.row.style.minWidth = e.txNeed + 'px';
+  }
+  if (!ctx.qtys.length) return;
+  for (i = 0; i < ctx.qtys.length; i++) {
+    if (ctx.snapshots[i] !== null) ctx.qtys[i].setAttribute('data-full', ctx.snapshots[i]);
+    var fv = ctx.qtys[i].getAttribute('data-full');
+    if (fv !== null) {
+      if (ctx.qtys[i].textContent !== fv) ctx.qtys[i].textContent = fv;
+      ctx.qtys[i].removeAttribute('data-fit-cut');
+    }
+  }
+  var noteRow = ctx.strip.querySelector('.stat-row[data-label="Note"]');
+  if (noteRow && noteRow.style.maxWidth) noteRow.style.maxWidth = '';
+}
+
+// Phase 3 (reads only): the strip fits when nothing scrolls, no caption is
+// cut and every quantity value renders COMPLETE inside its own cell: a long
+// string with its tail cut shows data that was trimmed anyway — the fit
+// prefers a shorter value with the precision marker over a longer one whose
+// ticker drowns at the cell edge.
+function factsStripFits(ctx) {
+  var strip = ctx.strip;
+  try {
+    if (strip.scrollWidth > strip.clientWidth + 2) return false;
+    var outer = clipBoxAbove(strip);
+    var ls = strip.querySelectorAll('.stat-label');
+    for (var k = 0; k < ls.length; k++) {
+      if (isVisuallyCut(ls[k], strip, outer)) return false;
+    }
+    for (var q = 0; q < ctx.qtys.length; q++) {
+      if (isVisuallyCut(ctx.qtys[q], strip, outer)) return false;
+    }
+    return true;
+  } catch (e) { return true; }
+}
+
+// One ladder step for a strip that overflows: the longest numeric head
+// yields one digit (with one quantity column per card this is simply the
+// amount of the record). False when nothing is left to give.
+function factsStripCutOne(ctx) {
+  var pick = null, pickLen = 0;
+  for (var i = 0; i < ctx.qtys.length; i++) {
+    var len = String(ctx.qtys[i].textContent || '').length;
+    if (len > pickLen) { pickLen = len; pick = ctx.qtys[i]; }
+  }
+  return !!pick && qtyElCutOne(pick);
+}
+
 function syncTradeFactsFit() {
-  var strips = document.querySelectorAll('.trade-facts');
-  for (var i = 0; i < strips.length; i++) fitTradeFactsRows(strips[i]);
+  fitTradeFactsStrips(document.querySelectorAll('.trade-facts'));
 }
 
 function wireTruncTap(valEl, title, labelEl) {
