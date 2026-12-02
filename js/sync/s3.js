@@ -178,8 +178,20 @@ function syncS3ErrorBody(body, missingMsg) {
   return null;
 }
 
-function syncS3Put(cfg, text) {
-  return syncS3Sign(cfg, 'PUT', text).then(function (s) {
+function syncS3Put(cfg, text, opts) {
+  // Conditional upload (see syncSeenVersion): S3-compatible stores differ in
+  // their support for conditional writes, so the version is re-read just
+  // before writing instead (an unknown answer cannot prove a move).
+  var seen = (opts && opts.conditional) ? syncSeenFor(cfg) : null;
+  var precheck = Promise.resolve();
+  if (seen && (seen.missing || seen.etag || seen.lastmod)) {
+    precheck = syncS3Stamp(cfg).then(function (stamp) {
+      if (!stamp) return;
+      var expected = seen.missing ? 'missing' : 's3|' + (seen.etag || '') + '|' + (seen.lastmod || '');
+      if (stamp !== expected) throw syncRemoteMovedError();
+    });
+  }
+  return precheck.then(function () { return syncS3Sign(cfg, 'PUT', text); }).then(function (s) {
     return syncFetch(s.url, { method: 'PUT', headers: s.headers, body: text }, 'the S3 endpoint').then(function (res) {
       if (res.ok) return true;
       if (res.status === 403 || res.status === 404) {
@@ -198,10 +210,18 @@ function syncS3Put(cfg, text) {
 function syncS3Get(cfg) {
   return syncS3Sign(cfg, 'GET', '').then(function (s) {
     return syncFetch(s.url, { method: 'GET', headers: s.headers }, 'the S3 endpoint').then(function (res) {
-      if (res.ok) return syncReadTextLimited(res);
+      if (res.ok) {
+        var h = res.headers;
+        var etag = (h && typeof h.get === 'function') ? (h.get('ETag') || '') : '';
+        var lastmod = (h && typeof h.get === 'function') ? (h.get('Last-Modified') || '') : '';
+        syncNoteSeen(cfg, (etag || lastmod) ? { etag: etag, lastmod: lastmod } : null);
+        return syncReadTextLimited(res);
+      }
       if (res.status === 404 || res.status === 403) {
         return syncReadMetaText(res).then(function (body) {
-          throw syncS3ErrorBody(body, 'sync failed: no backup found on the server yet.') ||
+          var err = syncS3ErrorBody(body, 'sync failed: no backup found on the server yet.');
+          if (err && String(err.message).indexOf('no backup found') !== -1) syncNoteSeen(cfg, { missing: true });
+          throw err ||
             new Error('sync failed: S3 keys refused. Check the access key, secret, region and bucket policy.');
         }, function () {
           throw new Error('sync failed: S3 download refused (HTTP ' + res.status + ').');

@@ -290,7 +290,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
       return syncRemoteExists(cfg).then(function (taken) {
         if (!taken) {
           return syncRemoteEnsureFolder(cfg).then(function () {
-            return syncRemoteUpload(cfg, env).then(function () { return 'pushed'; });
+            return syncRemoteUpload(cfg, env, { conditional: true }).then(function () { return 'pushed'; });
           });
         }
         return syncRemoteDownload(cfg).then(function (remoteText) {
@@ -329,7 +329,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
               if (choice === 'secondary') {
                 syncSetBusy(true, 'Uploading to ' + syncProviderLabel(cfg.provider) + '…');
                 return syncRemoteEnsureFolder(cfg).then(function () {
-                  return syncRemoteUpload(cfg, env).then(function () { return 'pushed'; });
+                  return syncRemoteUpload(cfg, env, { conditional: true }).then(function () { return 'pushed'; });
                 });
               }
               syncSetStatus('Kept the drive file. Change the name or folder to sync here.');
@@ -414,7 +414,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
         if (dir === 'local-only') {
           // Only this device changed: fast-forward upload, no prompt.
           syncSetStatus('Uploading to ' + syncProviderLabel(cfg.provider) + '…');
-          return syncRemoteUpload(cfg, env).then(function () { return 'pushed'; });
+          return syncRemoteUpload(cfg, env, { conditional: true }).then(function () { return 'pushed'; });
         }
         // remote-only or a true conflict: never overwrite blindly.
         // (Auto-sync never prompts: it stands down for the user.)
@@ -443,7 +443,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
           }
           if (choice === 'secondary') {
             syncSetBusy(true, 'Uploading to ' + syncProviderLabel(cfg.provider) + '…');
-            return syncRemoteUpload(cfg, env).then(function () { return 'pushed'; });
+            return syncRemoteUpload(cfg, env, { conditional: true }).then(function () { return 'pushed'; });
           }
           syncSetStatus('Upload cancelled — drive copy kept.');
           return 'cancelled';
@@ -456,7 +456,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
       // Known destination but nothing there (deleted remotely?): recreate it.
       if (dlErr && dlErr.message && dlErr.message.indexOf('no backup found') !== -1) {
         return syncRemoteEnsureFolder(cfg).then(function () {
-          return syncRemoteUpload(cfg, env).then(function () { return 'pushed'; });
+          return syncRemoteUpload(cfg, env, { conditional: true }).then(function () { return 'pushed'; });
         });
       }
       throw dlErr;
@@ -502,6 +502,14 @@ function syncPushFlow(opts) {  if (syncBusy) return;
     syncSetBusy(false);
     syncRefreshSyncPanel();
     try { syncRefreshHeaderIcon(); } catch (e) { /* ignore */ }
+    // Another device wrote the drive copy between this flow's read and its
+    // upload: nothing was overwritten. Auto-sync tries again from a fresh
+    // read (the three-way check then sees the other device's change).
+    if (err && err.syncRemoteMoved && auto) {
+      syncSetStatus('The drive copy changed during this sync; nothing was overwritten. Checking again.');
+      try { syncScheduleAuto(); } catch (e2) { /* the watcher notices too */ }
+      return;
+    }
     // Auto-sync fails quietly into the status line (it retries on the next
     // change); only manual attempts raise the banner.
     if (auto) {
