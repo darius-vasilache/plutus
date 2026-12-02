@@ -21,4 +21,11 @@ assert.ok(collect.includes('scripts/requirements-collector.txt'),
 assert.ok(workflow.includes('path: source/market-history/'),
   'the collector artifact includes the generated market-history directory');
 
+assert.ok(workflow.includes("github.ref == 'refs/heads/main'"),
+  'only production-main runs may publish the live archive');
+assert.ok(workflow.includes('name: Check out the production repository'),
+  'the publish job checks out production main, not the disposable branch');
+assert.ok(workflow.includes('          ref: main'),
+  'the archive publishing git workspace is based on inoculens/plutus main');
+
 console.log('market history workflow source checks passed');

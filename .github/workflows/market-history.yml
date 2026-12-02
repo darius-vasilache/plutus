@@ -93,16 +93,18 @@ jobs:
   # collector's output (the collector already validated it in full).
   publish:
     needs: collect
-    if: github.repository == 'inoculens/plutus'
+    # Test/disposable branch runs may collect and validate, but only a run
+    # originating from production main may publish into the live archive.
+    if: github.repository == 'inoculens/plutus' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - name: Check out the repository
+      - name: Check out the production repository
         uses: actions/checkout@v5
         with:
-          ref: developing
+          ref: main
           fetch-depth: 0
 
       - name: Take the collected archive
