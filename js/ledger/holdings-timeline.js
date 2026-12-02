@@ -54,6 +54,10 @@ function timelineOutflowShortfalls(trades) {
           out.push({ trade: t, key: custodyKey, accountId: t.accountId, symbol: sym, available: custodyHave, needed: custodyQty, shortfall: custodyQty - custodyMoved });
         }
         have.set(custodyKey, Math.max(0, custodyHave - custodyMoved));
+        // A custody handover's optional network fee is paid separately from
+        // the owner's own inventory, never from the third-party pool.
+        var custodyFeeRaw = (t.networkFee === undefined || t.networkFee === null || String(t.networkFee).trim() === '') ? 0 : Number(t.networkFee);
+        if (isFinite(custodyFeeRaw) && custodyFeeRaw > 0) take(t, key, custodyFeeRaw, t.accountId);
       }
       return;
     }
