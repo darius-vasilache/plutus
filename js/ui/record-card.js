@@ -410,8 +410,15 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
     }
   } else if (t.type === 'custody-in' || t.type === 'custody-out') {
     var custodyVerb = t.type === 'custody-in' ? 'Third-party funds received' : 'Third-party funds handed over';
-    box.appendChild(primary(statRow(custodyVerb, qa(t.qty, String(t.symbol || '').toUpperCase()), t.qty, false)));
+    var custodySym = String(t.symbol || '').toUpperCase();
+    box.appendChild(primary(statRow(custodyVerb, qa(t.qty, custodySym), t.qty, false)));
     box.appendChild(statRow('Portfolio treatment', 'Excluded — held on behalf of someone else', null, false));
+    if (t.type === 'custody-out' && xferFee > 0) {
+      var custodyFeeText = qa(t.networkFee, custodySym);
+      if (xferRate !== null) custodyFeeText += ' (≈ ' + fmtMoney(xferFee * xferRate.price, xferRate.ccy) + ')';
+      box.appendChild(statRow('Network fee (your funds)', custodyFeeText, t.networkFee, false));
+      box.appendChild(rateRow('Fee in fiat rate', xferRate !== null ? fmtMoney(xferRate.price, xferRate.ccy) + ' / ' + custodySym : '—'));
+    }
   } else if (t.type === 'income') {
     box.appendChild(primary(statRow('Received', qa(t.qty, String(t.symbol || '').toUpperCase()), t.qty, false)));
     if (Number(t.total) > 0) {
