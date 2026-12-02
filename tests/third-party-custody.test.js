@@ -56,6 +56,22 @@ async function run() {
   const ordinarySale = { id: 'sale', type: 'sell', symbol: 'BTC', qty: 0.5, total: 10, currency: 'EUR', date: '2024-01-03', accountId: 'wallet' };
   assert.equal(C.timelineOutflowShortfalls([receipt, ordinarySale]).length, 1);
   assert.equal(C.exactQtyHeldString([receipt, ordinarySale], 'wallet', 'BTC'), '1.25000000');
+
+  // A custody handover fee is paid from owned inventory, not from custody.
+  const ownBuy = { id: 'own-buy', type: 'buy', symbol: 'BTC', qty: '0.10000000', total: 1000, currency: 'EUR', fee: 0, date: '2024-01-01', accountId: 'wallet' };
+  const feeHandover = Object.assign({}, handover, { id: 'fee-handover', date: '2024-01-04', networkFee: '0.00100000' });
+  assert.ok(C.isValidImportTrade(feeHandover, ['wallet']));
+  assert.equal(C.timelineOutflowShortfalls([ownBuy, receipt, feeHandover]).length, 0);
+  assert.equal(C.timelineOutflowShortfalls([receipt, feeHandover]).length, 1, 'fee cannot be taken from custody funds');
+  assert.equal(C.exactQtyHeldString([ownBuy, receipt, feeHandover], 'wallet', 'BTC'), '0.09900000');
+  const feePortfolio = C.computePortfolio([ownBuy, receipt, feeHandover], {}, 'average');
+  const feePosition = feePortfolio.byAccount.wallet.get('BTC');
+  assert.equal(feePosition.qtyHeld, 0.099);
+  assert.equal(feePosition.ownedQty, 0.099);
+  assert.equal(feePosition.custodyQty, 0);
+  assert.equal(feePosition.realized, -10);
+  assert.equal(feePortfolio.totals.feesCryptoQty, 0.001);
+  assert.equal(feePortfolio.totals.feesCryptoMain, 10);
   console.log('Third-party custody accounting tests passed.');
 }
 run().catch(err => { console.error(err); process.exitCode = 1; });
