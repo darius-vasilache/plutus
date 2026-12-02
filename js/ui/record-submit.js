@@ -442,32 +442,67 @@ function onTradeSubmit(ev) {
     if (multiSource) {
       // Fee = source quantity minus recipient quantities and self-return.
       // Manual source fees are fixed; auto rows split the remainder.
-      var totalQSc=0n,manualFeeSc=0n,autoSourceIndexes=[],autoSourceCaps=[];
-      for(var si=0;si<srcBuilt.length;si++){
-        var sq=exactScaledOf(srcBuilt[si].qty,symDecSave),sf=exactScaledOf(srcBuilt[si].fee||'0',symDecSave);
-        if(sq===null||sq<=0n||sf===null||sf<0n||sf>=sq){tradeFormError('Each source needs a valid quantity and fee.');return;}
-        totalQSc+=sq;
-        if(srcRows[si]&&srcRows[si].auto){autoSourceIndexes.push(si);autoSourceCaps.push(sq-1n);}
-        else manualFeeSc+=sf;
+      var totalQSc = 0n,
+        manualFeeSc = 0n,
+        autoSourceIndexes = [],
+        autoSourceCaps = [];
+      for (var si = 0; si < srcBuilt.length; si++) {
+        var sq = exactScaledOf(srcBuilt[si].qty, symDecSave),
+          sf = exactScaledOf(srcBuilt[si].fee || '0', symDecSave);
+        if (sq === null || sq <= 0n || sf === null || sf < 0n || sf >= sq) {
+          tradeFormError('Each source needs a valid quantity and fee.');
+          return;
+        }
+        totalQSc += sq;
+        if (srcRows[si] && srcRows[si].auto) {
+          autoSourceIndexes.push(si);
+          autoSourceCaps.push(sq - 1n);
+        } else manualFeeSc += sf;
       }
-      if(totalQSc<=0n){tradeFormError('Total sent must be > 0.');return;}
-      if(crossN>0){tradeFormError('Cross-fiat moves are not supported with multiple sources.');return;}
-      var requiredFeeSc=totalQSc-sumQSc-selfScSub;
-      if(requiredFeeSc<0n){tradeFormError('Recipients + received back exceed the source amounts.');return;}
-      if(sumFSc>requiredFeeSc){tradeFormError('Recipient fee attribution exceeds the transfer fee.');return;}
-      if(manualFeeSc>requiredFeeSc){tradeFormError('Manual source fees exceed the transfer fee implied by recipients.');return;}
-      var autoFeeSc=requiredFeeSc-manualFeeSc;
-      if(autoSourceIndexes.length){
-        var autoShares=splitTransferFeeEven(autoFeeSc,autoSourceCaps);
-        if(!autoShares){tradeFormError('The fee cannot be split across these sources without exceeding a source amount.');return;}
-        autoSourceIndexes.forEach(function(sourceIndex,ai){srcBuilt[sourceIndex].fee=autoShares[ai]>0n?exactNumOrStr(autoShares[ai],symDecSave):0;});
-      } else if(autoFeeSc!==0n){tradeFormError('Source fees must equal the transfer fee. Adjust a fee or choose Split evenly.');return;}
-      if(requiredFeeSc>=totalQSc){tradeFormError('Total fee must be less than total sent.');return;}
-      qtyRaw=exactNumOrStr(totalQSc,symDecSave);
-      networkFee=exactNumOrStr(requiredFeeSc,symDecSave);
-      sentScSave=totalQSc;
-      transferSelfBuilt=selfScSub>0n?exactNumOrStr(selfScSub,symDecSave):0;
-      transferRowsBuilt=recRows;
+      if (totalQSc <= 0n) {
+        tradeFormError('Total sent must be > 0.');
+        return;
+      }
+      if (crossN > 0) {
+        tradeFormError('Cross-fiat moves are not supported with multiple sources.');
+        return;
+      }
+      var requiredFeeSc = totalQSc - sumQSc - selfScSub;
+      if (requiredFeeSc < 0n) {
+        tradeFormError('Recipients + received back exceed the source amounts.');
+        return;
+      }
+      if (sumFSc > requiredFeeSc) {
+        tradeFormError('Recipient fee attribution exceeds the transfer fee.');
+        return;
+      }
+      if (manualFeeSc > requiredFeeSc) {
+        tradeFormError('Manual source fees exceed the transfer fee implied by recipients.');
+        return;
+      }
+      var autoFeeSc = requiredFeeSc - manualFeeSc;
+      if (autoSourceIndexes.length) {
+        var autoShares = splitTransferFeeEven(autoFeeSc, autoSourceCaps);
+        if (!autoShares) {
+          tradeFormError('The fee cannot be split across these sources without exceeding a source amount.');
+          return;
+        }
+        autoSourceIndexes.forEach(function (sourceIndex, ai) {
+          srcBuilt[sourceIndex].fee = autoShares[ai] > 0n ? exactNumOrStr(autoShares[ai], symDecSave) : 0;
+        });
+      } else if (autoFeeSc !== 0n) {
+        tradeFormError('Source fees must equal the transfer fee. Adjust a fee or choose Split evenly.');
+        return;
+      }
+      if (requiredFeeSc >= totalQSc) {
+        tradeFormError('Total fee must be less than total sent.');
+        return;
+      }
+      qtyRaw = exactNumOrStr(totalQSc, symDecSave);
+      networkFee = exactNumOrStr(requiredFeeSc, symDecSave);
+      sentScSave = totalQSc;
+      transferSelfBuilt = selfScSub > 0n ? exactNumOrStr(selfScSub, symDecSave) : 0;
+      transferRowsBuilt = recRows;
     } else if (crossN === 1 && recRows.length === 1) {
       var rx = Number(crossOne.row.toQty);
       if (!isFinite(rx) || rx <= 0) { tradeFormError('Enter what arrives in ' + String(crossOne.acc.ticker).toUpperCase() + ' (> 0).'); return; }

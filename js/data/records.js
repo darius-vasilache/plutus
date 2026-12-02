@@ -260,16 +260,60 @@ function normalizeTradeForStore(t) {
   if (c.txidDupOk !== undefined && c.txidDupOk !== true) { try { delete c.txidDupOk; } catch (e) { c.txidDupOk = undefined; } }
   // Normalize only exact valid source lists. Malformed explicit lists remain
   // explicit so accounting functions fail closed rather than falling back.
-  if(c.sources!==undefined&&c.sources!==null){
-    if(c.type==='transfer'){
-      var __validSources=transferSourcesOf(c);
-      if(__validSources&&__validSources.length>1){
-        c.sources=__validSources.map(function(s){var n={accountId:s.accountId,qty:s.qtyRaw};if(s.fee>0)n.fee=s.feeRaw;return n;});
-        if(Array.isArray(c.sourceFeeAuto)&&c.sourceFeeAuto.length===__validSources.length&&c.sourceFeeAuto.every(function(v){return typeof v==='boolean';}))c.sourceFeeAuto=c.sourceFeeAuto.slice();
-        else{try{delete c.sourceFeeAuto;}catch(e){c.sourceFeeAuto=undefined;}}
-      }else if(__validSources&&__validSources.length===1){try{delete c.sources;}catch(e){c.sources=undefined;}try{delete c.sourceFeeAuto;}catch(e){c.sourceFeeAuto=undefined;}}
-      else{try{delete c.sourceFeeAuto;}catch(e){c.sourceFeeAuto=undefined;}}
-    }else{try{delete c.sources;}catch(e){c.sources=undefined;}try{delete c.sourceFeeAuto;}catch(e){c.sourceFeeAuto=undefined;}}
+  if (c.sources !== undefined && c.sources !== null) {
+    if (c.type === 'transfer') {
+      var __validSources = transferSourcesOf(c);
+      if (__validSources && __validSources.length > 1) {
+        c.sources = __validSources.map(function (s) {
+          var n = { accountId: s.accountId, qty: s.qtyRaw };
+          if (s.fee > 0) n.fee = s.feeRaw;
+          return n;
+        });
+        if (
+          Array.isArray(c.sourceFeeAuto) &&
+          c.sourceFeeAuto.length === __validSources.length &&
+          c.sourceFeeAuto.every(function (v) {
+            return typeof v === 'boolean';
+          })
+        )
+          c.sourceFeeAuto = c.sourceFeeAuto.slice();
+        else {
+          try {
+            delete c.sourceFeeAuto;
+          } catch (e) {
+            c.sourceFeeAuto = undefined;
+          }
+        }
+      } else if (__validSources && __validSources.length === 1) {
+        try {
+          delete c.sources;
+        } catch (e) {
+          c.sources = undefined;
+        }
+        try {
+          delete c.sourceFeeAuto;
+        } catch (e) {
+          c.sourceFeeAuto = undefined;
+        }
+      } else {
+        try {
+          delete c.sourceFeeAuto;
+        } catch (e) {
+          c.sourceFeeAuto = undefined;
+        }
+      }
+    } else {
+      try {
+        delete c.sources;
+      } catch (e) {
+        c.sources = undefined;
+      }
+      try {
+        delete c.sourceFeeAuto;
+      } catch (e) {
+        c.sourceFeeAuto = undefined;
+      }
+    }
   }
   // Multi-recipient transfers: normalize rows (trim labels, uppercase the
   // arrival fiat); an empty list degrades to the legacy shape. Legacy

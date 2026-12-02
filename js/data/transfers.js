@@ -30,43 +30,104 @@ var TRANSFER_LABEL_MAX = 80;
 // Both the per-source sums and the anchor rule must match the record, so a
 // corrupt imported list can never move money out of an arbitrary account.
 function transferSourcesOf(t) {
-  if(!t||t.type!=='transfer'||t.sources===undefined||t.sources===null)return null;
-  if(!Array.isArray(t.sources)||!t.sources.length||t.sources.length>TRANSFER_MAX_SOURCES)return false;
-  var out=[],seen={},sumQ=0n,sumF=0n,dec=qtyDecimals(t.symbol);
-  for(var i=0;i<t.sources.length;i++){
-    var s=t.sources[i];if(!s||typeof s!=='object'||Array.isArray(s))return false;
-    if(typeof s.accountId!=='string'||s.accountId.trim()==='')return false;
-    var id=s.accountId.trim();if(seen[id])return false;seen[id]=true;
-    if(typeof s.qty!=='number'&&typeof s.qty!=='string')return false;if(qtyOffGrid(s.qty,t.symbol))return false;
-    var q=Number(s.qty),qSc=exactScaledOf(s.qty,dec);if(!isFinite(q)||q<=0||qSc===null||qSc<=0n)return false;
-    var rawF=(s.fee===undefined||s.fee===null||String(s.fee).trim()==='')?0:s.fee;
-    if(typeof rawF!=='number'&&typeof rawF!=='string')return false;if(qtyOffGrid(rawF,t.symbol))return false;
-    var f=Number(rawF),fSc=exactScaledOf(rawF,dec);if(!isFinite(f)||f<0||f>=q||fSc===null||fSc<0n||fSc>=qSc)return false;
-    sumQ+=qSc;sumF+=fSc;out.push({accountId:id,qty:q,fee:f,qtyRaw:s.qty,feeRaw:rawF});
+  if (!t || t.type !== 'transfer' || t.sources === undefined || t.sources === null) return null;
+  if (!Array.isArray(t.sources) || !t.sources.length || t.sources.length > TRANSFER_MAX_SOURCES) return false;
+  var out = [],
+    seen = {},
+    sumQ = 0n,
+    sumF = 0n,
+    dec = qtyDecimals(t.symbol);
+  for (var i = 0; i < t.sources.length; i++) {
+    var s = t.sources[i];
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return false;
+    if (typeof s.accountId !== 'string' || s.accountId.trim() === '') return false;
+    var id = s.accountId.trim();
+    if (seen[id]) return false;
+    seen[id] = true;
+    if (typeof s.qty !== 'number' && typeof s.qty !== 'string') return false;
+    if (qtyOffGrid(s.qty, t.symbol)) return false;
+    var q = Number(s.qty),
+      qSc = exactScaledOf(s.qty, dec);
+    if (!isFinite(q) || q <= 0 || qSc === null || qSc <= 0n) return false;
+    var rawF = s.fee === undefined || s.fee === null || String(s.fee).trim() === '' ? 0 : s.fee;
+    if (typeof rawF !== 'number' && typeof rawF !== 'string') return false;
+    if (qtyOffGrid(rawF, t.symbol)) return false;
+    var f = Number(rawF),
+      fSc = exactScaledOf(rawF, dec);
+    if (!isFinite(f) || f < 0 || f >= q || fSc === null || fSc < 0n || fSc >= qSc) return false;
+    sumQ += qSc;
+    sumF += fSc;
+    out.push({ accountId: id, qty: q, fee: f, qtyRaw: s.qty, feeRaw: rawF });
   }
-  if(out[0].accountId!==String(t.accountId||''))return false;
-  if(typeof t.qty!=='number'&&typeof t.qty!=='string')return false;if(qtyOffGrid(t.qty,t.symbol))return false;
-  var tq=Number(t.qty),tqSc=exactScaledOf(t.qty,dec);
-  var nfRaw=(t.networkFee===undefined||t.networkFee===null||String(t.networkFee).trim()==='')?0:t.networkFee;
-  if(typeof nfRaw!=='number'&&typeof nfRaw!=='string')return false;if(qtyOffGrid(nfRaw,t.symbol))return false;
-  var nf=Number(nfRaw),nfSc=exactScaledOf(nfRaw,dec);
-  if(!isFinite(tq)||tq<=0||tqSc===null||tqSc<=0n)return false;
-  if(!isFinite(nf)||nf<0||nf>=tq||nfSc===null||nfSc<0n||nfSc>=tqSc)return false;
-  if(sumQ!==tqSc||sumF!==nfSc)return false;return out;
+  if (out[0].accountId !== String(t.accountId || '')) return false;
+  if (typeof t.qty !== 'number' && typeof t.qty !== 'string') return false;if (qtyOffGrid(t.qty, t.symbol)) return false;
+  var tq = Number(t.qty),
+    tqSc = exactScaledOf(t.qty, dec);
+  var nfRaw =
+    t.networkFee === undefined || t.networkFee === null || String(t.networkFee).trim() === ''
+      ? 0
+      : t.networkFee;
+  if (typeof nfRaw !== 'number' && typeof nfRaw !== 'string') return false;if (qtyOffGrid(nfRaw, t.symbol)) return false;
+  var nf = Number(nfRaw),
+    nfSc = exactScaledOf(nfRaw, dec);
+  if (!isFinite(tq) || tq <= 0 || tqSc === null || tqSc <= 0n) return false;
+  if (!isFinite(nf) || nf < 0 || nf >= tq || nfSc === null || nfSc < 0n || nfSc >= tqSc) return false;
+  if (sumQ !== tqSc || sumF !== nfSc) return false;return out;
 }
 
 // Every source account id of a transfer (primary first), or [] otherwise.
-function transferSourceIds(t){if(!t||t.type!=='transfer'||typeof t.accountId!=='string'||t.accountId==='')return[];var explicit=transferSourcesOf(t);if(explicit===false)return[];var out=[],seen={};function add(id){var s=String(id===undefined||id===null?'':id).trim();if(!s||seen[s])return;seen[s]=true;out.push(s);}if(explicit)explicit.forEach(function(s){add(s.accountId);});add(t.accountId);return out;}
+function transferSourceIds(t) {
+  if (!t || t.type !== 'transfer' || typeof t.accountId !== 'string' || t.accountId === '') return [];
+  var explicit = transferSourcesOf(t);
+  if (explicit === false) return [];
+  var out = [],
+    seen = {};
+  function add(id) {
+    var s = String(id === undefined || id === null ? '' : id).trim();
+    if (!s || seen[s]) return;
+    seen[s] = true;
+    out.push(s);
+  }
+  if (explicit)
+    explicit.forEach(function (s) {
+      add(s.accountId);
+    });
+  add(t.accountId);
+  return out;
+}
 
 // Source legs in record order: numeric qty/fee plus the net contribution
 // (qty - fee) and its share of the record's total net. Outputs and returned
 // remainders are apportioned by these shares, so attributing a fee to one
 // source genuinely shifts who funds the recipients.
-function transferSourceLegs(t){
- if(!t||t.type!=='transfer')return[];var explicit=transferSourcesOf(t);if(explicit===false)return[];
- if(explicit){var totalNet=0;explicit.forEach(function(s){totalNet+=s.qty-s.fee;});return explicit.map(function(s){var net=s.qty-s.fee;return{accountId:s.accountId,qty:s.qty,fee:s.fee,net:net,share:totalNet>0?net/totalNet:0};});}
- var q=Number(t.qty),nfRaw=(t.networkFee===undefined||t.networkFee===null||String(t.networkFee).trim()==='')?0:Number(t.networkFee),nf=isFinite(nfRaw)&&nfRaw>=0?nfRaw:0;
- if(!isFinite(q)||q<=0||!isFinite(nf)||nf>=q)return[];return[{accountId:String(t.accountId||''),qty:q,fee:nf,net:q-nf,share:1}];
+function transferSourceLegs(t) {
+  if (!t || t.type !== 'transfer') return [];
+  var explicit = transferSourcesOf(t);
+  if (explicit === false) return [];
+  if (explicit) {
+    var totalNet = 0;
+    explicit.forEach(function (s) {
+      totalNet += s.qty - s.fee;
+    });
+    return explicit.map(function (s) {
+      var net = s.qty - s.fee;
+      return {
+        accountId: s.accountId,
+        qty: s.qty,
+        fee: s.fee,
+        net: net,
+        share: totalNet > 0 ? net / totalNet : 0
+      };
+    });
+  }
+  var q = Number(t.qty),
+    nfRaw =
+      t.networkFee === undefined || t.networkFee === null || String(t.networkFee).trim() === ''
+        ? 0
+        : Number(t.networkFee),
+    nf = isFinite(nfRaw) && nfRaw >= 0 ? nfRaw : 0;
+  if (!isFinite(q) || q <= 0 || !isFinite(nf) || nf >= q) return [];
+  return [{ accountId: String(t.accountId || ''), qty: q, fee: nf, net: q - nf, share: 1 }];
 }
 
 function transferSourceQtyFor(t, accountId) {
@@ -300,7 +361,17 @@ function transferSelfQtyOf(t) {
 }
 
 // External recipient amount: value genuinely leaving the portfolio.
-function transferExternalQtyOf(t){if(!t||t.type!=='transfer'||!(Array.isArray(t.outputs)&&t.outputs.length))return 0;if(t.sources!==undefined&&t.sources!==null&&transferSourcesOf(t)===false)return 0;var q=0;t.outputs.forEach(function(o){if(!o||isTransferOutputInternal(o))return;var rq=Number(o.qty);if(isFinite(rq)&&rq>0)q+=rq;});return q;}
+function transferExternalQtyOf(t) {
+  if (!t || t.type !== 'transfer' || !(Array.isArray(t.outputs) && t.outputs.length)) return 0;
+  if (t.sources !== undefined && t.sources !== null && transferSourcesOf(t) === false) return 0;
+  var q = 0;
+  t.outputs.forEach(function (o) {
+    if (!o || isTransferOutputInternal(o)) return;
+    var rq = Number(o.qty);
+    if (isFinite(rq) && rq > 0) q += rq;
+  });
+  return q;
+}
 
 // Normalized recipient list: stored outputs win; otherwise a legacy single
 // destination degrades to one row; no destination at all means a
@@ -344,16 +415,50 @@ function transferDestIds(t) {
   return out;
 }
 
-function transferInvolvesAccount(t,id){if(!t||typeof id!=='string'||id==='')return false;if(t.type==='transfer'&&t.sources!==undefined&&t.sources!==null&&transferSourcesOf(t)===false)return false;if(t.accountId===id)return true;if(transferSourceIds(t).indexOf(id)!==-1)return true;return transferDestIds(t).indexOf(id)!==-1;}
+function transferInvolvesAccount(t, id) {
+  if (!t || typeof id !== 'string' || id === '') return false;
+  if (
+    t.type === 'transfer' &&
+    t.sources !== undefined &&
+    t.sources !== null &&
+    transferSourcesOf(t) === false
+  )
+    return false;
+  if (t.accountId === id) return true;
+  if (transferSourceIds(t).indexOf(id) !== -1) return true;
+  return transferDestIds(t).indexOf(id) !== -1;
+}
 
 // Check if a trade involves any of the given account IDs (as primary,
 // source, or destination). Used for ledger label propagation and
 // scope-aware tree building.
-function tradeTouchesAccounts(t,accountIds){if(!t||!Array.isArray(accountIds)||!accountIds.length)return false;if(t.type==='transfer'){for(var i=0;i<accountIds.length;i++)if(transferInvolvesAccount(t,accountIds[i]))return true;return false;}var inScope={};accountIds.forEach(function(id){if(typeof id==='string'&&id!=='')inScope[id]=true;});return !!(t.accountId&&inScope[t.accountId]);}
+function tradeTouchesAccounts(t, accountIds) {
+  if (!t || !Array.isArray(accountIds) || !accountIds.length) return false;
+  if (t.type === 'transfer') {
+    for (var i = 0; i < accountIds.length; i++) if (transferInvolvesAccount(t, accountIds[i])) return true;
+    return false;
+  }
+  var inScope = {};
+  accountIds.forEach(function (id) {
+    if (typeof id === 'string' && id !== '') inScope[id] = true;
+  });
+  return !!(t.accountId && inScope[t.accountId]);
+}
 
 // Amount of this transfer credited to one internal destination (0 when the
 // account is not a recipient). Covers legacy single-dest trades too.
-function transferArrivalFor(t,accountId){if(!t||t.type!=='transfer'||typeof accountId!=='string'||accountId==='')return 0;if(t.sources!==undefined&&t.sources!==null&&transferSourcesOf(t)===false)return 0;var sum=0,outs=transferOutputsOf(t);for(var i=0;i<outs.length;i++){var o=outs[i];if(isTransferOutputInternal(o)&&String(o.toAccountId).trim()===accountId)sum+=transferRowArrival(o,t.symbol);}return sum;}
+function transferArrivalFor(t, accountId) {
+  if (!t || t.type !== 'transfer' || typeof accountId !== 'string' || accountId === '') return 0;
+  if (t.sources !== undefined && t.sources !== null && transferSourcesOf(t) === false) return 0;
+  var sum = 0,
+    outs = transferOutputsOf(t);
+  for (var i = 0; i < outs.length; i++) {
+    var o = outs[i];
+    if (isTransferOutputInternal(o) && String(o.toAccountId).trim() === accountId)
+      sum += transferRowArrival(o, t.symbol);
+  }
+  return sum;
+}
 
 // Structural check for one recipient row. accountIds (when supplied) is the
 // known-account roster; sourceId guards the no-self-payment rule and
@@ -417,14 +522,47 @@ function transferSourceIdsOfRaw(t) {
 // the known-account roster (strict import paths); accounts (when supplied)
 // additionally proves every source is the same ticker and cash/asset class
 // as the primary — sources may never cross assets.
-function transferSourcesStructuralError(t,accountIds,accounts){
- if(!t||t.type!=='transfer'||t.sources===undefined||t.sources===null)return null;
- var explicit=transferSourcesOf(t);if(!explicit)return'sources are invalid or their totals do not match the transfer';
- var primary=null;if(Array.isArray(accounts)){for(var ai=0;ai<accounts.length;ai++){var pa=accounts[ai];if(pa&&pa.id===t.accountId){primary=pa;break;}}if(!primary)return'transfer source account not found';}
- for(var i=0;i<explicit.length;i++){
-  var id=explicit[i].accountId;if(accountIds!==undefined){if(!Array.isArray(accountIds))return'accounts must be an array';if(accountIds.indexOf(id)===-1)return'source account not found';}
-  if(Array.isArray(accounts)){var sa=null;for(var sj=0;sj<accounts.length;sj++)if(accounts[sj]&&accounts[sj].id===id){sa=accounts[sj];break;}
-   if(!sa)return'source account not found';if(String(sa.ticker||'').trim().toUpperCase()!==String(t.symbol||'').trim().toUpperCase())return'every source must hold the same asset';
-   if(isCashKind(sa.kind)!==isCashKind(primary.kind))return'cash and asset accounts cannot share a transfer';}
- }return null;
+function transferSourcesStructuralError(t, accountIds, accounts) {
+  if (!t || t.type !== 'transfer' || t.sources === undefined || t.sources === null) return null;
+  var explicit = transferSourcesOf(t);
+  if (!explicit) return 'sources are invalid or their totals do not match the transfer';
+  var primary = null;
+  if (Array.isArray(accounts)) {
+    for (var ai = 0; ai < accounts.length; ai++) {
+      var pa = accounts[ai];
+      if (pa && pa.id === t.accountId) {
+        primary = pa;
+        break;
+      }
+    }
+    if (!primary) return 'transfer source account not found';
+  }
+  for (var i = 0; i < explicit.length; i++) {
+    var id = explicit[i].accountId;
+    if (accountIds !== undefined) {
+      if (!Array.isArray(accountIds)) return 'accounts must be an array';
+      if (accountIds.indexOf(id) === -1) return 'source account not found';
+    }
+    if (Array.isArray(accounts)) {
+      var sa = null;
+      for (var sj = 0; sj < accounts.length; sj++)
+        if (accounts[sj] && accounts[sj].id === id) {
+          sa = accounts[sj];
+          break;
+        }
+      if (!sa) return 'source account not found';
+      if (
+        String(sa.ticker || '')
+          .trim()
+          .toUpperCase() !==
+        String(t.symbol || '')
+          .trim()
+          .toUpperCase()
+      )
+        return 'every source must hold the same asset';
+      if (isCashKind(sa.kind) !== isCashKind(primary.kind))
+        return 'cash and asset accounts cannot share a transfer';
+    }
+  }
+  return null;
 }

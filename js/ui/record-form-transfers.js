@@ -79,23 +79,71 @@ function syncRecipientRowMode(row) {
 // crypto, every other cash account for cash (a different-fiat pick turns
 // the row into a cross-fiat arrival). The current pick is always kept so
 // edits of older records never lose their destination.
-function transferRecipientAccountCompatible(fromAccount,candidateAccount){if(!fromAccount||!candidateAccount)return false;var cash=isCashKind(fromAccount.kind);if(isCashKind(candidateAccount.kind)!==cash)return false;return cash||String(candidateAccount.ticker||'').toUpperCase()===String(fromAccount.ticker||'').toUpperCase();}
-function refreshRecipientAccounts(){
- try{
-  var list=document.getElementById('t-rec-list');if(!list||!list.querySelectorAll)return;
-  var st=loadState(),fromId=uiVal('t-account',''),fromAcc=accountById(st,fromId),sourceIds={},allowSourceOverlap=readSourceRows().length>1;
-  readSourceRows().forEach(function(s){if(s.accountId)sourceIds[s.accountId]=true;});
-  var rows=list.querySelectorAll('.rec-row');
-  for(var i=0;i<rows.length;i++)(function(row){
-   var sel=row.querySelector('.rec-account');if(!sel)return;var cur=sel.value;sel.innerHTML='';
-   (st.accounts||[]).forEach(function(a){if(!a||(!allowSourceOverlap&&(a.id===fromId||sourceIds[a.id]))||!transferRecipientAccountCompatible(fromAcc,a))return;var o=document.createElement('option');o.value=a.id;o.textContent=accountPickLabel(a);sel.appendChild(o);});
-   var has=false;for(var k=0;k<sel.options.length;k++)if(sel.options[k].value===cur){has=true;break;}
-   if(cur&&has)sel.value=cur;
-   else if(cur){var keepAccount=accountById(st,cur);if(transferRecipientAccountCompatible(fromAcc,keepAccount)&&(allowSourceOverlap||(cur!==fromId&&!sourceIds[cur]))){var keep=document.createElement('option');keep.value=cur;keep.textContent=accountPickLabel(keepAccount);sel.appendChild(keep);sel.value=cur;}else if(sel.options.length)sel.selectedIndex=0;}
-   else if(sel.options.length)sel.selectedIndex=0;
-   syncRecipientRowMode(row);
-  })(rows[i]);
- }catch(e){/* ignore */}
+function transferRecipientAccountCompatible(fromAccount, candidateAccount) {
+  if (!fromAccount || !candidateAccount) return false;
+  var cash = isCashKind(fromAccount.kind);
+  if (isCashKind(candidateAccount.kind) !== cash) return false;
+  return (
+    cash ||
+    String(candidateAccount.ticker || '').toUpperCase() === String(fromAccount.ticker || '').toUpperCase()
+  );
+}
+function refreshRecipientAccounts() {
+  try {
+    var list = document.getElementById('t-rec-list');
+    if (!list || !list.querySelectorAll) return;
+    var st = loadState(),
+      fromId = uiVal('t-account', ''),
+      fromAcc = accountById(st, fromId),
+      sourceIds = {},
+      allowSourceOverlap = readSourceRows().length > 1;
+    readSourceRows().forEach(function (s) {
+      if (s.accountId) sourceIds[s.accountId] = true;
+    });
+    var rows = list.querySelectorAll('.rec-row');
+    for (var i = 0; i < rows.length; i++)
+      (function (row) {
+        var sel = row.querySelector('.rec-account');
+        if (!sel) return;
+        var cur = sel.value;
+        sel.innerHTML = '';
+        (st.accounts || []).forEach(function (a) {
+          if (
+            !a ||
+            (!allowSourceOverlap && (a.id === fromId || sourceIds[a.id])) ||
+            !transferRecipientAccountCompatible(fromAcc, a)
+          )
+            return;
+          var o = document.createElement('option');
+          o.value = a.id;
+          o.textContent = accountPickLabel(a);
+          sel.appendChild(o);
+        });
+        var has = false;
+        for (var k = 0; k < sel.options.length; k++)
+          if (sel.options[k].value === cur) {
+            has = true;
+            break;
+          }
+        if (cur && has) sel.value = cur;
+        else if (cur) {
+          var keepAccount = accountById(st, cur);
+          if (
+            transferRecipientAccountCompatible(fromAcc, keepAccount) &&
+            (allowSourceOverlap || (cur !== fromId && !sourceIds[cur]))
+          ) {
+            var keep = document.createElement('option');
+            keep.value = cur;
+            keep.textContent = accountPickLabel(keepAccount);
+            sel.appendChild(keep);
+            sel.value = cur;
+          } else if (sel.options.length) sel.selectedIndex = 0;
+        } else if (sel.options.length) sel.selectedIndex = 0;
+        syncRecipientRowMode(row);
+      })(rows[i]);
+  } catch (e) {
+    /* ignore */
+  }
 }
 
 // Stored outputs from validated recipient rows: internal rows name the
@@ -230,7 +278,9 @@ function readSourceRows() {
 // Validate + build the `sources` array from source rows. Returns {sources, error}.
 // qty > 0 per source, 0 <= fee < qty per source, unique accounts, anchor
 // account (first row) is always included.
-function transferHasAdditionalSources(rows){return Array.isArray(rows)&&rows.length>1;}
+function transferHasAdditionalSources(rows) {
+  return Array.isArray(rows) && rows.length > 1;
+}
 
 function buildTransferSources(rows, symbol) {
   var sources = [];
@@ -549,39 +599,101 @@ function syncTransferFeePreview() {
       return;
     }
     var srcIds = {};
-    srcRows.forEach(function(r){if(r.accountId)srcIds[r.accountId]=true;});
-    var recConflict = null;
-    if(srcRows.length===1)rows.forEach(function(r){if(r.kind==='internal'&&srcIds[r.accountId])recConflict=r.accountId;});
-    if(recConflict){feeInput.value='';if(hint)hint.textContent='An account cannot both fund and receive in a single-source transfer.';return;}
-    var recSum=0n,recFeeSum=0n,recOk=true;
-    rows.forEach(function(r){
-      var rq=rowScaled(r.qty);if(rq<=0n)recOk=false;else recSum+=rq;
-      if(String(r.fee||'').trim()!==''){var rf=rowScaled(r.fee);if(rf<0n)recOk=false;else recFeeSum+=rf;}
+    srcRows.forEach(function (r) {
+      if (r.accountId) srcIds[r.accountId] = true;
     });
-    if(!recOk){feeInput.value='';if(hint)hint.textContent='Each recipient needs a valid amount and fee.';return;}
-    var requiredFee=srcTotalQ-recSum-selfSc;
-    if(requiredFee<0n){feeInput.value='';if(hint)hint.textContent='Recipients + received back exceed the source amounts.';return;}
-    if(recFeeSum>requiredFee){feeInput.value='';if(hint)hint.textContent='Recipient fee attribution exceeds the transfer fee.';return;}
-    if(manualFeeTotal>requiredFee){feeInput.value='';if(hint)hint.textContent='Manual source fees exceed the transfer fee implied by recipients.';return;}
-    var remainderFee=requiredFee-manualFeeTotal;
-    if(autoSourceRows.length){
-      var shares=splitTransferFeeEven(remainderFee,autoCaps);
-      if(!shares){feeInput.value='';if(hint)hint.textContent='The fee cannot be split across these sources without exceeding a source amount.';return;}
-      autoSourceRows.forEach(function(rowIndex,ai){
-        var rowEl=document.getElementById('t-source-list').querySelectorAll('.src-row')[rowIndex];
-        if(!rowEl)return;
-        var feeIn=rowEl.querySelector('.src-fee'),share=shares[ai]||0n;
-        if(feeIn)feeIn.value=share>0n?exactToStringTrim(share,symDec):'';
-        srcEntries[rowIndex].f=share;
+    var recConflict = null;
+    if (srcRows.length === 1)
+      rows.forEach(function (r) {
+        if (r.kind === 'internal' && srcIds[r.accountId]) recConflict = r.accountId;
       });
-    } else if(remainderFee!==0n){feeInput.value='';if(hint)hint.textContent='Source fees must equal the transfer fee. Adjust a fee or choose Split evenly.';return;}
-    if(requiredFee>=srcTotalQ){feeInput.value='';if(hint)hint.textContent='Total fee must be less than total sent.';return;}
-    feeInput.value=exactToStringTrim(requiredFee,symDec);
-    if(hint){
-      var parts=[];
-      srcEntries.forEach(function(e,i){var fTxt=e.f>0n?' fee '+exactToStringTrim(e.f,symDec):'';parts.push('src'+(i+1)+' '+exactToStringTrim(e.q,symDec)+sym+fTxt);});
-      var backTxt=selfSc>0n?' · '+exactToStringTrim(selfSc,symDec)+sym+' received back':'';
-      hint.textContent='Total '+exactToStringTrim(srcTotalQ,symDec)+sym+' = '+parts.join(' + ')+backTxt+' · fee '+exactToStringTrim(requiredFee,symDec)+sym+'.';
+    if (recConflict) {
+      feeInput.value = '';
+      if (hint) hint.textContent = 'An account cannot both fund and receive in a single-source transfer.';
+      return;
+    }
+    var recSum = 0n,
+      recFeeSum = 0n,
+      recOk = true;
+    rows.forEach(function (r) {
+      var rq = rowScaled(r.qty);
+      if (rq <= 0n) recOk = false;
+      else recSum += rq;
+      if (String(r.fee || '').trim() !== '') {
+        var rf = rowScaled(r.fee);
+        if (rf < 0n) recOk = false;
+        else recFeeSum += rf;
+      }
+    });
+    if (!recOk) {
+      feeInput.value = '';
+      if (hint) hint.textContent = 'Each recipient needs a valid amount and fee.';
+      return;
+    }
+    var requiredFee = srcTotalQ - recSum - selfSc;
+    if (requiredFee < 0n) {
+      feeInput.value = '';
+      if (hint) hint.textContent = 'Recipients + received back exceed the source amounts.';
+      return;
+    }
+    if (recFeeSum > requiredFee) {
+      feeInput.value = '';
+      if (hint) hint.textContent = 'Recipient fee attribution exceeds the transfer fee.';
+      return;
+    }
+    if (manualFeeTotal > requiredFee) {
+      feeInput.value = '';
+      if (hint) hint.textContent = 'Manual source fees exceed the transfer fee implied by recipients.';
+      return;
+    }
+    var remainderFee = requiredFee - manualFeeTotal;
+    if (autoSourceRows.length) {
+      var shares = splitTransferFeeEven(remainderFee, autoCaps);
+      if (!shares) {
+        feeInput.value = '';
+        if (hint)
+          hint.textContent =
+            'The fee cannot be split across these sources without exceeding a source amount.';
+        return;
+      }
+      autoSourceRows.forEach(function (rowIndex, ai) {
+        var rowEl = document.getElementById('t-source-list').querySelectorAll('.src-row')[rowIndex];
+        if (!rowEl) return;
+        var feeIn = rowEl.querySelector('.src-fee'),
+          share = shares[ai] || 0n;
+        if (feeIn) feeIn.value = share > 0n ? exactToStringTrim(share, symDec) : '';
+        srcEntries[rowIndex].f = share;
+      });
+    } else if (remainderFee !== 0n) {
+      feeInput.value = '';
+      if (hint)
+        hint.textContent = 'Source fees must equal the transfer fee. Adjust a fee or choose Split evenly.';
+      return;
+    }
+    if (requiredFee >= srcTotalQ) {
+      feeInput.value = '';
+      if (hint) hint.textContent = 'Total fee must be less than total sent.';
+      return;
+    }
+    feeInput.value = exactToStringTrim(requiredFee, symDec);
+    if (hint) {
+      var parts = [];
+      srcEntries.forEach(function (e, i) {
+        var fTxt = e.f > 0n ? ' fee ' + exactToStringTrim(e.f, symDec) : '';
+        parts.push('src' + (i + 1) + ' ' + exactToStringTrim(e.q, symDec) + sym + fTxt);
+      });
+      var backTxt = selfSc > 0n ? ' · ' + exactToStringTrim(selfSc, symDec) + sym + ' received back' : '';
+      hint.textContent =
+        'Total ' +
+        exactToStringTrim(srcTotalQ, symDec) +
+        sym +
+        ' = ' +
+        parts.join(' + ') +
+        backTxt +
+        ' · fee ' +
+        exactToStringTrim(requiredFee, symDec) +
+        sym +
+        '.';
     }
     return;
   }
