@@ -72,10 +72,11 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   never a non-GET request. Page loads go to the network first (every app
   route shares the cached `/`); `?v=`-stamped scripts and styles, fonts and
   icons are cache-first; each fresh app page prunes the cached scripts and
-  styles it no longer references. `registerShellWorker` (`js/app.js`)
-  registers it after load, on https only; `netlify.toml` serves it with
-  `Cache-Control: no-cache`. Rename `SHELL_CACHE` only when the cache
-  layout itself changes.
+  styles it no longer references; a page address with a query (a drive
+  sign-in returns its code there) is never stored. `registerShellWorker`
+  (`js/app.js`) registers it after load, on https only; `netlify.toml`
+  serves it with `Cache-Control: no-cache`. Rename `SHELL_CACHE` only when
+  the cache layout itself changes.
 
 ## Repositories and branches — mandatory for every agent
 - Two repositories, one branch that matters in each:

@@ -4,8 +4,9 @@
 // sync, analytics) and non-GET requests are never handled; app pages go to
 // the network first and fall back to the cached app page offline (every
 // app route shares it); versioned scripts and styles, fonts and icons are
-// served cache-first, but an unversioned script is not; and a fresh app
-// page prunes cached scripts and styles it no longer references.
+// served cache-first, but an unversioned script is not; a fresh app page
+// prunes cached scripts and styles it no longer references; and a page
+// address with a query (a sign-in callback) is never stored.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -73,6 +74,15 @@ const ok = (body) => { const r = new Response(body, { status: 200 }); Object.def
   assert.ok(!store.has('/js/app.js?v=old'), 'a file the page no longer references is pruned');
   assert.ok(store.has('/js/app.js?v=new'));
   assert.ok(store.has('/fonts/Inter.woff2'), 'fonts are not pruned');
+
+  // A page address with a query (a sign-in callback carries its code there)
+  // is served from the network but not stored, and prunes nothing.
+  network = () => Promise.resolve(ok(page(['/js/app.js?v=callback'])));
+  const callback = dispatch(ORIGIN + '/?state=plutus-dropbox-x&code=abc123', { navigate: true });
+  assert.ok((await (await callback.responded).text()).includes('v=callback'));
+  await callback.settled();
+  assert.ok((await store.get('/').clone().text()).includes('v=new'), 'the stored app page is still the last plain one');
+  assert.ok(store.has('/js/app.js?v=new'), 'nothing pruned');
 
   // Offline page load: the cached app page.
   network = () => Promise.reject(new Error('offline'));

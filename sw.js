@@ -88,8 +88,12 @@ function pruneOld(cache, html) {
 
 function networkFirstPage(event, url) {
   var key = isAppRoute(url.pathname) ? SHELL_KEY : url.pathname;
+  // A page address with a query is served but not stored: a drive sign-in
+  // comes back with its authorization code there, and the stored response
+  // would keep that address. The installed app starts at '/' (manifest).
+  var store = !url.search;
   return fetch(event.request).then(function (res) {
-    if (res && res.ok && res.type === 'basic') {
+    if (store && res && res.ok && res.type === 'basic') {
       var copy = res.clone();
       event.waitUntil(caches.open(SHELL_CACHE).then(function (cache) {
         return cache.put(key, copy.clone()).then(function () {
