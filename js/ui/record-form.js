@@ -63,6 +63,9 @@ function buildTradeForm() {
     '<div id="t-networkfee-row" hidden><label for="t-networkfee">Transfer fees (in same asset)' + infoPill('Fee calculated automatically from the send and received inputs above.', 't-networkfee-hint') + '</label>' +
     '<input id="t-networkfee" autocomplete="off" inputmode="decimal" placeholder="e.g. 0.0005" readonly>' +
     '</div>' +
+    '<div id="t-custodyfee-row" hidden><label for="t-custodyfee">Network fee (same asset, optional)' + infoPill('This fee is paid from your own funds, separately from the third-party amount. It reduces your owned balance and counts as a crypto expense in P&L. Leave blank if you did not pay it.', 't-custodyfee-hint') + '</label>' +
+    '<input id="t-custodyfee" autocomplete="off" inputmode="decimal" placeholder="e.g. 0.0001">' +
+    '</div>' +
     '<div id="t-feefiat-row"><label for="t-fee">Fee (fiat, optional)' + infoPill('Denominated in the Currency above, like everything else on this trade. The total already includes it — the Real price is simply total ÷ qty (e.g. 50 EUR ÷ 0.00058193 BTC). Info only, zero P&L drag.') + '</label>' +
     '<input id="t-fee" autocomplete="off" inputmode="decimal" placeholder="e.g. 0">' +
     '</div>' +
@@ -301,6 +304,7 @@ function syncTradeTypeUIBase() {
     } catch (e) { /* ignore */ }
   }
   setHidden('t-networkfee-row', !(isTransfer));
+  setHidden('t-custodyfee-row', type !== 'custody-out');
   // Transfers carry no fiat of their own: the network fee IS the fee, valued
   // in fiat at the frozen historical rate. Fiat fee + total + currency stay
   // for the other types only.
@@ -546,6 +550,7 @@ function resetTradeForm() {
   uiSetVal('t-note', '');
   uiSetVal('t-txid', ''); uiSetVal('t-txid-to', '');
   uiSetVal('t-networkfee', '');
+  uiSetVal('t-custodyfee', '');
   uiSetVal('t-ledger', '');
   uiSetVal('t-ledger-label', '');
   uiSetVal('t-manual-rate', '');
@@ -688,6 +693,7 @@ function openEditTrade(tradeId) {
     uiSetVal('t-txid-to', '');
   }
   uiSetVal('t-networkfee', srcTr.networkFee !== undefined && srcTr.networkFee !== null ? qtyUiText(srcTr.networkFee, String(srcTr.symbol || '').toUpperCase()) : '');
+  uiSetVal('t-custodyfee', tr.type === 'custody-out' && srcTr.networkFee !== undefined && srcTr.networkFee !== null ? qtyUiText(srcTr.networkFee, String(srcTr.symbol || '').toUpperCase()) : '');
   if (tr.type === 'transfer') {
     // Recipients replace the old single-destination inputs: stored outputs
     // repopulate row-for-row; legacy records migrate to one row on open.
