@@ -1,9 +1,30 @@
 'use strict';
-// Sync: small pure codecs (no atob/TextEncoder dependency).
+// Sync: small codecs. Encrypted files hold the whole ledger (megabytes), so
+// the browser's native encoders do the work (btoa/atob, TextEncoder /
+// TextDecoder): many times faster than per-byte JavaScript, without an array
+// of one number per byte. The JavaScript loops below stay as the fallback
+// and define the exact bytes: a string with an unpaired surrogate (where
+// TextEncoder would write U+FFFD) keeps going through them, so a passphrase
+// still derives the same key as before.
 
 var SYNC_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+var SYNC_B64_CHUNK = 0x8000;
 
 function syncB64encode(bytes) {
+  if (typeof btoa === 'function' && bytes && typeof bytes.length === 'number') {
+    try {
+      var parts = [];
+      for (var k = 0; k < bytes.length; k += SYNC_B64_CHUNK) {
+        var slice = (typeof bytes.subarray === 'function') ? bytes.subarray(k, k + SYNC_B64_CHUNK) : Array.prototype.slice.call(bytes, k, k + SYNC_B64_CHUNK);
+        parts.push(String.fromCharCode.apply(null, slice));
+      }
+      return btoa(parts.join(''));
+    } catch (e) { /* the loop below */ }
+  }
+  return syncB64encodeJs(bytes);
+}
+
+function syncB64encodeJs(bytes) {
   var s = '';
   var i, a, b, c;
   for (i = 0; i < bytes.length; i += 3) {
@@ -24,6 +45,14 @@ function syncB64decode(str) {
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw new Error('sync failed: bad base64 data.');
   var padAt = clean.indexOf('=');
   if (padAt !== -1 && padAt < clean.length - 2) throw new Error('sync failed: bad base64 padding.');
+  if (typeof atob === 'function') {
+    try {
+      var bin = atob(clean);
+      var bytesOut = new Uint8Array(bin.length);
+      for (var b = 0; b < bin.length; b++) bytesOut[b] = bin.charCodeAt(b);
+      return bytesOut;
+    } catch (e) { /* the loop below decides */ }
+  }
   var out = [];
   var i, e1, e2, e3, e4, triple;
   var c3, c4;
@@ -58,8 +87,24 @@ function syncHex(bytes) {
   return s;
 }
 
+// True when the string has no unpaired surrogate (TextEncoder and the loop
+// below then write the same bytes).
+function syncWellFormed(s) {
+  if (typeof s.isWellFormed === 'function') return s.isWellFormed();
+  return !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+}
+
+var syncTextEncoder = null;
+var syncTextDecoder = null;
+
 function syncUtf8Encode(str) {
   var s = String(str);
+  try {
+    if (typeof TextEncoder === 'function' && syncWellFormed(s)) {
+      if (!syncTextEncoder) syncTextEncoder = new TextEncoder();
+      return syncTextEncoder.encode(s);
+    }
+  } catch (e) { /* the loop below */ }
   var out = [];
   var i, c, lo, cp;
   for (i = 0; i < s.length; i++) {
@@ -81,6 +126,12 @@ function syncUtf8Encode(str) {
 }
 
 function syncUtf8Decode(bytes) {
+  try {
+    if (typeof TextDecoder === 'function' && bytes && typeof bytes.length === 'number') {
+      if (!syncTextDecoder) syncTextDecoder = new TextDecoder('utf-8', { fatal: true });
+      return syncTextDecoder.decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    }
+  } catch (e) { /* not strict UTF-8 (an old file's surrogate bytes): the lenient loop below */ }
   var s = '';
   var i = 0;
   var b1, b2, b3, b4, cp;
