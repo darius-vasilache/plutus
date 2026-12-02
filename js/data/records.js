@@ -174,6 +174,7 @@ function isValidImportTrade(t, accountIds, accounts) {
     if (typeof t.qty !== 'number' && typeof t.qty !== 'string') return false;
     var cq = Number(t.qty);
     if (!isFinite(cq) || cq <= 0) return false;
+    if (t.type === 'custody-in' && Number(t.networkFee || 0) > 0) return false;
     if (accountIds !== undefined) {
       if (!Array.isArray(accountIds) || typeof t.accountId !== 'string' || accountIds.indexOf(t.accountId) === -1) return false;
     }
