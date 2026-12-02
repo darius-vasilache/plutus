@@ -1168,7 +1168,9 @@ function fetchNetWorthHistoryRate(day, from, to) {
     return Promise.resolve(netWorthHistoryBorrowedRate(day, source, target));
   }
   netWorthHistoryFetchBudget.remaining--;
-  netWorthHistoryRateFetches[key] = fetchEcbRate(day, from, to).then(function (rate) {
+  // Through the display fills' guard (fxFillRate): shared requests, a
+  // cooldown per day and a pause for a pair whose sources are down.
+  netWorthHistoryRateFetches[key] = fxFillRate(day, source, target).then(function (rate) {
     delete netWorthHistoryRateFetches[key];
     if (rate && isFinite(Number(rate.rate)) && Number(rate.rate) > 0) {
       cacheRate(day, from, to, Number(rate.rate), rate.source);
@@ -1611,6 +1613,8 @@ function updateNetWorthHistory(st, value, main) {
     prepareRetry: function () {
       netWorthHistoryFetchBudget = { signature: signature, remaining: 25000 };
       netWorthHistoryFailures = {};
+      // Asked for by the owner: rates cooling down are tried again too.
+      try { fxFillReset(); } catch (e) { /* the retry still runs */ }
     },
     loadHistory: function (range) {
       return priceDataStartupPromise.then(function () {

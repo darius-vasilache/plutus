@@ -84,24 +84,94 @@ function fxFailedPairs() {
 // offline or with the rate service down, a large ledger would otherwise
 // re-request every missing pair on every repaint. Saving a record calls
 // fetchEcbRate directly and always tries the network.
+//
+// Fills also run at most FX_FILL_MAX_INFLIGHT at a time, and a currency
+// pair whose fills keep failing (FX_FILL_PAIR_FAILS_TO_PAUSE in a row, on
+// any days) is paused as a whole for the next step of FX_FILL_PAIR_PAUSE_MS.
+// A failed fill walks the whole official chain (ECB on two routes, FED, the
+// central banks: 8 requests), and a ledger or the net worth chart needs a
+// rate for each of its days, so without the pause one outage cost hundreds
+// of requests per paint. Fills of a paused pair, waiting ones included,
+// reject without touching the network; any rate for the pair resets it, and
+// so does coming back online.
 var FX_FILL_RETRY_MS = 30000;
 var FX_FILL_RETRY_MAX_MS = 10 * 60000;
+var FX_FILL_MAX_INFLIGHT = 6;
+var FX_FILL_PAIR_FAILS_TO_PAUSE = 3;
+var FX_FILL_PAIR_PAUSE_MS = [30000, 60000, 120000, 300000, 600000];
 var fxFillInflight = {}; // "date|FROM|TO" -> pending promise
 var fxFillFailures = {}; // "date|FROM|TO" -> {fails, until}
+var fxFillPairs = dict(); // "FROM|TO" -> {fails, level, pausedUntil}
+var fxFillActive = 0;
+var fxFillQueue = [];
+
+function fxFillPairPaused(pair) {
+  var s = fxFillPairs[pair];
+  return !!(s && Date.now() < s.pausedUntil);
+}
+
+function fxFillPairFailed(pair) {
+  if (fxFillPairPaused(pair)) return; // fills already in flight when it paused
+  var s = fxFillPairs[pair] || (fxFillPairs[pair] = { fails: 0, level: 0, pausedUntil: 0 });
+  s.fails++;
+  if (s.fails >= FX_FILL_PAIR_FAILS_TO_PAUSE) {
+    s.pausedUntil = Date.now() + FX_FILL_PAIR_PAUSE_MS[Math.min(s.level, FX_FILL_PAIR_PAUSE_MS.length - 1)];
+    s.level++;
+    s.fails = 0;
+  }
+}
+
+function fxFillPump() {
+  while (fxFillActive < FX_FILL_MAX_INFLIGHT && fxFillQueue.length) {
+    var job = fxFillQueue.shift();
+    try { job(); } catch (e) { /* a job settles its own promise */ }
+  }
+}
+
+function fxFillPausedError() {
+  var e = new Error('fx-unavailable');
+  e.fxPaused = true;
+  return e;
+}
 
 function fxFillRate(date, from, to) {
   var key = date + '|' + from + '|' + to;
   if (fxFillInflight[key]) return fxFillInflight[key];
   var failed = fxFillFailures[key];
   if (failed && Date.now() < failed.until) return Promise.reject(new Error('fx-unavailable'));
-  var pending = fetchEcbRate(date, from, to).then(function (rate) {
+  var pair = from + '|' + to;
+  if (fxFillPairPaused(pair)) return Promise.reject(fxFillPausedError());
+  var pending = new Promise(function (resolve, reject) {
+    fxFillQueue.push(function () {
+      if (fxFillPairPaused(pair)) { reject(fxFillPausedError()); return; }
+      fxFillActive++;
+      var started;
+      try { started = fetchEcbRate(date, from, to); } catch (e) { started = Promise.reject(e); }
+      started.then(function (rate) {
+        fxFillActive--;
+        delete fxFillPairs[pair];
+        resolve(rate);
+        fxFillPump();
+      }, function (err) {
+        fxFillActive--;
+        fxFillPairFailed(pair);
+        reject(err);
+        fxFillPump();
+      });
+    });
+    fxFillPump();
+  }).then(function (rate) {
     delete fxFillInflight[key];
     delete fxFillFailures[key];
     return rate;
   }, function (err) {
     delete fxFillInflight[key];
-    var fails = (failed ? failed.fails : 0) + 1;
-    fxFillFailures[key] = { fails: fails, until: Date.now() + Math.min(FX_FILL_RETRY_MAX_MS, FX_FILL_RETRY_MS * Math.pow(2, fails - 1)) };
+    // A fill that never ran (its pair paused) leaves the day's own cooldown
+    // alone: the pair's pause already spaces the retries.
+    if (!(err && err.fxPaused)) {
+      var fails = (failed ? failed.fails : 0) + 1;
+      fxFillFailures[key] = { fails: fails, until: Date.now() + Math.min(FX_FILL_RETRY_MAX_MS, FX_FILL_RETRY_MS * Math.pow(2, fails - 1)) };
+    }
     throw err;
   });
   fxFillInflight[key] = pending;
@@ -111,12 +181,13 @@ function fxFillRate(date, from, to) {
 function fxFillReset() {
   fxFillInflight = {};
   fxFillFailures = {};
+  fxFillPairs = dict();
 }
 
 // Back online: retry on the next paint instead of waiting out the cooldowns
 // built up while the device was offline.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('online', function () { fxFillFailures = {}; });
+  window.addEventListener('online', function () { fxFillFailures = {}; fxFillPairs = dict(); });
 }
 
 // Today's FX for fiat debt positions and fiat pending income alike.

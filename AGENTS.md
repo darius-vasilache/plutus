@@ -46,7 +46,10 @@ there makes Netlify redeploy automatically (see Repositories and branches).
 - Background fills that run on every paint (FX rates, historical prices)
   must share in-flight requests and back off after a failure (see
   `fxFillRate`, `histBlocked`); user actions such as saving a record may
-  always hit the network.
+  always hit the network. Background FX (display conversions and the net
+  worth chart's daily rates) goes through `fxFillRate`: at most 6 at a
+  time, and a currency pair that fails 3 times in a row is paused as a
+  whole (a failed rate walks the whole official chain, 8 requests).
 - Background market-history requests go through `histNetFetch`
   (`js/prices/fetch-guard.js`): at most 4 in flight, a timeout on each, and
   a host that fails 3 times in a row (network error, 429, 5xx) is paused

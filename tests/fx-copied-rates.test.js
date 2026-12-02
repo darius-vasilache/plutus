@@ -15,6 +15,7 @@ const noop = () => {};
 const storage = new Map();
 let online = true;
 let fetches = [];
+const listeners = {};
 const fixings = { '2026-11-24': 0.861, '2026-11-25': 0.866, '2026-11-27': 0.871 };
 const C = {
   console, setTimeout: noop, clearTimeout: noop, setInterval: noop, Promise, Map, Set, BigInt, JSON, Math, Date,
@@ -25,7 +26,7 @@ const C = {
   },
   document: { getElementById: () => null, addEventListener: noop, querySelector: () => null, querySelectorAll: () => [], createElement: () => ({}), body: {}, documentElement: {}, readyState: 'loading' },
   navigator: { userAgent: 'node' }, location: { hash: '', href: '', pathname: '/' },
-  addEventListener: noop,
+  addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
   fetch: (url) => {
     fetches.push(url);
     if (!online) return Promise.reject(new TypeError('offline'));
@@ -82,8 +83,12 @@ const run = code => vm.runInContext(code, C);
   assert.equal(borrowed.interpolated, true);
   assert.equal(C.getCachedRate('2026-11-26', 'USD', 'EUR'), null, 'a borrowed rate is never stored as the day\'s rate');
   assert.equal(run('netWorthHistorySharedRate("2026-11-26", "USD", "EUR")'), null, 'nor shared through Price Data');
+  // Back online (the browser's online event ends the failed day's cooldown).
   online = true;
+  (listeners.online || []).forEach(fn => fn());
+  fetches = [];
   const later = await C.fetchNetWorthHistoryRate('2026-11-26', 'USD', 'EUR');
+  assert.equal(fetches.length, 1, 'back online, the day is asked for again');
   assert.equal(later.rate, 0.866, 'back online, the day is fetched (Thursday 26 had no fixing in this fixture)');
   assert.equal(later.source, 'ECB-2026-11-25');
 
