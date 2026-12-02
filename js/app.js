@@ -134,10 +134,15 @@ function repairBakedExecLocksOnce() {
 }
 
 // --- Boot wiring (runs once, when this last script loads) ---
-// DOMContentLoaded handlers, in this order: the app, the OAuth redirect of
-// a sync sign-in, the cookie banner, the floating dock. The banner and the
-// dock also run at once when the document is already parsed (deferred
-// scripts run while readyState is 'interactive').
+// DOMContentLoaded handlers, in this order: the app, the cookie banner, the
+// floating dock. The banner and the dock also run at once when the document
+// is already parsed (deferred scripts run while readyState is
+// 'interactive'). The sign-in popup of a sync drive comes back to this page
+// with the code in its address: it only hands the code to the window that
+// opened it and closes (syncHandleOAuthRedirect). It never boots the app:
+// no paint, no price, rate or sync requests, no analytics on a page whose
+// address holds a sign-in code, and no writes to the storage it shares
+// with the app's own window.
 function whenParsed(fn, alsoNow) {
   document.addEventListener('DOMContentLoaded', fn);
   if (!alsoNow) return;
@@ -147,11 +152,14 @@ function whenParsed(fn, alsoNow) {
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-  whenParsed(init);
-  whenParsed(syncHandleOAuthRedirect);
-  whenParsed(consentInitBanner, true);
-  whenParsed(dockFooterInit, true);
-  whenParsed(dockShapeInit, true);
+  if (syncOAuthCallbackQuery()) {
+    whenParsed(syncHandleOAuthRedirect);
+  } else {
+    whenParsed(init);
+    whenParsed(consentInitBanner, true);
+    whenParsed(dockFooterInit, true);
+    whenParsed(dockShapeInit, true);
+  }
 }
 
 // Surface unexpected errors visibly so users can report them with the version above.

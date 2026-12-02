@@ -154,16 +154,30 @@ function syncParseQuery(q) {
   return out;
 }
 
+// The query of the OAuth popup after the provider redirected back to this
+// page: a window this app opened (window.opener) whose address carries our
+// state with a code or an error. null for every other page load.
+function syncOAuthCallbackQuery() {
+  try {
+    if (typeof window === 'undefined' || !window.location || !window.opener) return null;
+    var search = String(window.location.search || '');
+    if (search.indexOf('code=') === -1 && search.indexOf('error=') === -1) return null;
+    var q = syncParseQuery(search.replace(/^\?/, ''));
+    if (!q.state || q.state.indexOf('plutus-') !== 0) return null;
+    if (!q.code && !q.error) return null;
+    return q;
+  } catch (e) {
+    return null;
+  }
+}
+
 // Runs in the OAuth popup after the provider redirects back to this page:
-// hands the code to the opener window and closes itself.
+// hands the code to the opener window and closes itself. The popup never
+// boots the app (see the boot wiring in js/app.js).
 function syncHandleOAuthRedirect() {
   try {
-    if (typeof window === 'undefined' || !window.location || !window.opener) return;
-    var search = String(window.location.search || '');
-    if (search.indexOf('code=') === -1 && search.indexOf('error=') === -1) return;
-    var q = syncParseQuery(search.replace(/^\?/, ''));
-    if (!q.state || q.state.indexOf('plutus-') !== 0) return;
-    if (!q.code && !q.error) return;
+    var q = syncOAuthCallbackQuery();
+    if (!q) return;
     try {
       window.opener.postMessage({ type: 'plutus-oauth', code: q.code || null, error: q.error || null, state: q.state }, window.location.origin);
     } catch (e) { /* ignore */ }
