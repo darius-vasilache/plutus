@@ -14,7 +14,7 @@ function computePortfolio(allTrades, live, method) {
     if (!a) { a = {}; acctState[accId] = a; }
     var s = a[sym];
     if (!s) {
-      s = { qty: 0, cost: 0, realized: 0, income: 0, fees: 0, feeDrag: 0, lots: [], queue: [], touched: false };
+      s = { qty: 0, custodyQty: 0, custodyTouched: false, cost: 0, realized: 0, income: 0, fees: 0, feeDrag: 0, lots: [], queue: [], touched: false };
       a[sym] = s;
     }
     return s;
@@ -27,7 +27,14 @@ function computePortfolio(allTrades, live, method) {
     if (!sym) return;
     var qtyEps = ledgerQtyEpsilon(sym);
     var n = normalizeTrade(t);
-    if (t.type === 'buy') {
+    if (t.type === 'custody-in' || t.type === 'custody-out') {
+      var qc = Number(t.qty);
+      if (!isFinite(qc) || qc <= 0) return;
+      var sc = stFor(t.accountId, sym);
+      sc.custodyTouched = true;
+      if (t.type === 'custody-in') sc.custodyQty += qc;
+      else sc.custodyQty = Math.max(0, sc.custodyQty - qc);
+    } else if (t.type === 'buy') {
       var qb = Number(t.qty);
       if (!isFinite(qb) || qb <= 0) return;
       var sb = stFor(t.accountId, sym);
@@ -390,16 +397,20 @@ function computePortfolio(allTrades, live, method) {
     var syms = acctState[accId];
     Object.keys(syms).forEach(function (sym) {
       var s = syms[sym];
-      if (!s.touched) return; // never active: drop phantom (e.g. sell-only with no inventory)
+      if (!s.touched && !s.custodyTouched) return; // never active: drop phantom (e.g. sell-only with no inventory)
       var raw = livePriceFor(live, sym, accId);
       var num = Number(raw);
       var known = isFinite(num) && num > 0;
-      var qtyHeld = Math.abs(s.qty) < ledgerQtyEpsilon(sym) ? 0 : s.qty;
-      var avgEntry = qtyHeld > 0 ? s.cost / qtyHeld : 0;
-      var mv = known ? qtyHeld * num : (qtyHeld === 0 ? 0 : null);
-      var un = mv === null ? null : mv - avgEntry * qtyHeld;
+      var ownedQty = Math.abs(s.qty) < ledgerQtyEpsilon(sym) ? 0 : s.qty;
+      var custodyQty = Math.max(0, s.custodyQty || 0);
+      var qtyHeld = ownedQty + custodyQty;
+      var avgEntry = ownedQty > 0 ? s.cost / ownedQty : 0;
+      // Custodied assets are visible in wallet quantity but are not owned:
+      // they contribute no portfolio value, cost basis or P&L.
+      var mv = known ? ownedQty * num : (ownedQty === 0 ? 0 : null);
+      var un = mv === null ? null : mv - s.cost;
       m.set(sym, {
-        symbol: sym, qtyHeld: qtyHeld, avgEntry: avgEntry,
+        symbol: sym, qtyHeld: qtyHeld, ownedQty: ownedQty, custodyQty: custodyQty, avgEntry: avgEntry,
         livePrice: known ? num : null, marketValue: mv, unrealized: un,
         realized: s.realized, totalPL: un === null ? s.realized : un + s.realized, // fees display-only
         income: s.income, fees: s.fees, lots: s.lots

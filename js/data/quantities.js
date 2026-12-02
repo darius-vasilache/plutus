@@ -249,6 +249,21 @@ function exactQtyHeldMap(allTrades) {
     var key = timelineHeldKey(t.accountId, sym);
     var d = getDec(sym);
     var sc = exactScaledOf(t.qty, d);
+    if (t.type === 'custody-in' || t.type === 'custody-out') {
+      var custodyKey = key + '\u0002custody';
+      var custodyHeld = db.get(custodyKey) || 0n;
+      if (sc !== null && sc > 0n) {
+        if (t.type === 'custody-in') {
+          add(key, sym, sc);
+          db.set(custodyKey, custodyHeld + sc);
+        } else {
+          var custodyTake = sc < custodyHeld ? sc : custodyHeld;
+          add(key, sym, -custodyTake);
+          db.set(custodyKey, custodyHeld - custodyTake);
+        }
+      }
+      continue;
+    }
     if (t.type === 'buy' || t.type === 'income') {
       if (sc !== null && sc > 0n) add(key, sym, sc);
       continue;

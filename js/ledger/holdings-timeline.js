@@ -42,6 +42,21 @@ function timelineOutflowShortfalls(trades) {
     var sym = ledgerSym(t);
     if (!sym) return;
     var key = timelineHeldKey(t.accountId, sym);
+    if (t.type === 'custody-in' || t.type === 'custody-out') {
+      var custodyKey = key + '\u0002custody';
+      var custodyHave = get(custodyKey);
+      var custodyQty = Number(t.qty);
+      if (!isFinite(custodyQty) || custodyQty <= 0) return;
+      if (t.type === 'custody-in') add(custodyKey, custodyQty);
+      else {
+        var custodyMoved = Math.min(custodyQty, Math.max(0, custodyHave));
+        if (custodyQty > custodyMoved + ledgerQtyEpsilon(sym)) {
+          out.push({ trade: t, key: custodyKey, accountId: t.accountId, symbol: sym, available: custodyHave, needed: custodyQty, shortfall: custodyQty - custodyMoved });
+        }
+        have.set(custodyKey, Math.max(0, custodyHave - custodyMoved));
+      }
+      return;
+    }
     if (t.type === 'buy' || t.type === 'income') {
       var qIn = Number(t.qty);
       if (isFinite(qIn) && qIn > 0) add(key, qIn);

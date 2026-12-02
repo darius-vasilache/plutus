@@ -247,7 +247,7 @@ function onTradeSubmit(ev) {
   var st0 = loadState();
   var main = st0.settings.mainCurrency;
   var rawSide = uiVal('t-side', 'buy');
-  var side = (rawSide === 'sell' || rawSide === 'transfer' || rawSide === 'income' || rawSide === 'expense' || rawSide === 'swap') ? rawSide : 'buy';
+  var side = (TRADE_TYPES.indexOf(rawSide) !== -1 || rawSide === 'swap') ? rawSide : 'buy';
   var list = Array.isArray(st0.accounts) ? st0.accounts : [];
   var acc = accountById(st0, uiVal('t-account', '')) || list[0];
   if (!acc) { tradeFormError('Create your first account to enable Add record.'); return; }
@@ -255,6 +255,10 @@ function onTradeSubmit(ev) {
   var accountId = acc.id;
   var isCashAcc = isCashKind(acc.kind);
   var isEditing = !!(editingTradeId);
+  if (isCashAcc && (side === 'custody-in' || side === 'custody-out')) {
+    tradeFormError('Third-party custody records are for asset accounts, not cash ledgers.');
+    return;
+  }
   // Cash accounts are bookkeeping ledgers: only money-movement types.
   if (isCashAcc && !isEditing && (side === 'buy' || side === 'sell' || side === 'swap')) {
     tradeFormError('Cash accounts use income, expense and transfer — buy/sell/swap are for assets.');
@@ -559,6 +563,10 @@ function onTradeSubmit(ev) {
     currency = symbol;
     feeCurrency = symbol;
   }
+  if (side === 'custody-in' || side === 'custody-out') {
+    if (!isFinite(qtyChk) || qtyChk <= 0) { tradeFormError('Quantity must be > 0.'); return; }
+    fee = 0; total = 0; currency = String(main).toUpperCase(); feeCurrency = currency;
+  }
   if (side === 'transfer') {
     // Transfers carry no fiat of their own: the network fee IS the fee,
     // valued in fiat at the frozen historical rate. Ignore any stale fiat
@@ -575,6 +583,8 @@ function onTradeSubmit(ev) {
     if (nfScChk === null || nfScChk < 0n || nfScChk >= sentScSave) { tradeFormError('Transfer fees must be >= 0 and < qty.'); return; }
     // Recipients were validated row-by-row above (accounts exist, tickers
     // eligible, label present, sums balance); nothing left to check here.
+  } else if (side === 'custody-in' || side === 'custody-out') {
+    if (!isFinite(qtyChk) || qtyChk <= 0) { tradeFormError('Quantity must be > 0.'); return; }
   } else if (side === 'income') {
     if (!isFinite(qtyChk) || qtyChk <= 0) { tradeFormError('Quantity must be > 0.'); return; }
     // Cash derives from the account fiat alone (total/currency rows hide):

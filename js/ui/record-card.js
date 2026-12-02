@@ -286,7 +286,7 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
       setTradeCardOpen(box, true);
     } catch (e) { /* a failed tap must never break the list */ }
   }, true);
-  var isXfer = t.type === 'transfer';
+  var isXfer = (t.type === 'transfer' || t.type === 'custody-in' || t.type === 'custody-out');
   // Transfer fee valuation: the network fee in fiat at the frozen tx-date
   // rate. Resolved once here and reused by the Transfer fees (≈) and Fee Fiat
   // Rate rows; null (→ '—') when nothing is known, never a guess.
@@ -408,6 +408,10 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
     if ((Number(t.total) > 0 || Number(t.fee) > 0)) {
       box.appendChild(statRow('Fiat cost', fmtMoney(n.netMain, main), n.netMain, false));
     }
+  } else if (t.type === 'custody-in' || t.type === 'custody-out') {
+    var custodyVerb = t.type === 'custody-in' ? 'Third-party funds received' : 'Third-party funds handed over';
+    box.appendChild(primary(statRow(custodyVerb, qa(t.qty, String(t.symbol || '').toUpperCase()), t.qty, false)));
+    box.appendChild(statRow('Portfolio treatment', 'Excluded — held on behalf of someone else', null, false));
   } else if (t.type === 'income') {
     box.appendChild(primary(statRow('Received', qa(t.qty, String(t.symbol || '').toUpperCase()), t.qty, false)));
     if (Number(t.total) > 0) {
