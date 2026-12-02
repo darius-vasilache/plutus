@@ -10,6 +10,10 @@ var WIPE_LOCAL_KEYS = [
   'plutus.networth-history.v1', 'plutus.networth-history-ranges.v1', 'inoculens.v2.replaced'
 ];
 var WIPE_IDB_NAMES = ['inoculens.plutus.attachments', 'plutus.networth-history'];
+// This tab's session storage: an OAuth attempt in progress and drive
+// sign-ins kept only for this session (they survive the reload that ends
+// Clear all data unless removed here).
+var WIPE_SESSION_KEYS = ['inoculens.oauth.v1', 'inoculens.oauth-session.v1'];
 
 // Resolves (never rejects) once the database is gone, blocked or unavailable.
 // A blocked delete still completes when the page reloads and the last
@@ -29,6 +33,9 @@ function wipeIndexedDb(name) {
 function wipeAllBrowserData() {
   WIPE_LOCAL_KEYS.forEach(function (k) {
     try { localStorage.removeItem(k); } catch (e) { /* ignore */ }
+  });
+  WIPE_SESSION_KEYS.forEach(function (k) {
+    try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(k); } catch (e) { /* ignore */ }
   });
   return Promise.all(WIPE_IDB_NAMES.map(wipeIndexedDb));
 }

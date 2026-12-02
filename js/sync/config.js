@@ -448,7 +448,73 @@ function syncSanitizeConfig(raw) {
   return d;
 }
 
-function syncLoadConfig() {
+// OAuth tokens follow the same opt-in rule as the other sync secrets (drive
+// password, S3 secret key, passphrase): they stay in this browser across
+// sessions only when the owner chose Remember passphrase or turned on
+// auto-sync (both mean "sync from this browser without asking me again").
+// Otherwise they live in this tab's session storage and end with it, so a
+// closed tab leaves no long-lived drive access behind. Without session
+// storage (very old browsers) tokens persist as before.
+var SYNC_SESSION_TOKENS_KEY = 'inoculens.oauth-session.v1';
+
+function syncTokensPersist(cfg) {
+  return !!(cfg && (cfg.rememberPassphrase === true || cfg.autoSync === true));
+}
+
+function syncSessionStore() {
+  try { return (typeof sessionStorage !== 'undefined' && sessionStorage) ? sessionStorage : null; } catch (e) { return null; }
+}
+
+function syncSessionTokens() {
+  var ss = syncSessionStore();
+  if (!ss) return {};
+  try {
+    var raw = ss.getItem(SYNC_SESSION_TOKENS_KEY);
+    var d = raw ? JSON.parse(raw) : {};
+    return (d && typeof d === 'object' && !Array.isArray(d)) ? d : {};
+  } catch (e) { return {}; }
+}
+
+function syncSessionTokensSet(map) {
+  var ss = syncSessionStore();
+  if (!ss) return;
+  try {
+    if (Object.keys(map).length) ss.setItem(SYNC_SESSION_TOKENS_KEY, JSON.stringify(map));
+    else ss.removeItem(SYNC_SESSION_TOKENS_KEY);
+  } catch (e) { /* the tokens stay in memory for this flow only */ }
+}
+
+// Before `out` (already sanitized) is written: session-only tokens move to
+// session storage under `slot` ('records' or 'price').
+function syncStashTokens(slot, out, persist) {
+  if (!syncSessionStore()) return out;
+  var map = syncSessionTokens();
+  if (out.tokens && !persist) {
+    map[slot] = { provider: out.provider, tokens: out.tokens };
+    out.tokens = null;
+  } else {
+    delete map[slot];
+  }
+  syncSessionTokensSet(map);
+  return out;
+}
+
+// After a config is read: tokens kept for this session come back, for the
+// same provider only.
+function syncUnstashTokens(slot, cfg) {
+  if (!cfg || cfg.tokens) return cfg;
+  var e = syncSessionTokens()[slot];
+  if (e && e.provider === cfg.provider && e.tokens && typeof e.tokens.access === 'string' && e.tokens.access !== '') {
+    cfg.tokens = {
+      access: String(e.tokens.access).slice(0, 4096),
+      refresh: (typeof e.tokens.refresh === 'string') ? String(e.tokens.refresh).slice(0, 4096) : '',
+      expiry: isFinite(Number(e.tokens.expiry)) ? Number(e.tokens.expiry) : 0
+    };
+  }
+  return cfg;
+}
+
+function syncLoadConfigStored() {
   var raw = null;
   try {
     if (typeof localStorage === 'undefined') return syncDefaultConfig();
@@ -460,10 +526,16 @@ function syncLoadConfig() {
   return syncSanitizeConfig(raw);
 }
 
+function syncLoadConfig() {
+  return syncUnstashTokens('records', syncLoadConfigStored());
+}
+
 function syncSaveConfig(cfg) {
   try {
     if (typeof localStorage === 'undefined') return false;
-    localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(syncSanitizeConfig(cfg)));
+    var out = syncSanitizeConfig(cfg);
+    syncStashTokens('records', out, syncTokensPersist(out));
+    localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(out));
     return true;
   } catch (e) {
     return false;
@@ -505,7 +577,7 @@ function priceDataLoadConfig() {
   try {
     if (typeof localStorage === 'undefined') return priceDataDefaultConfig();
     var raw = localStorage.getItem(PRICE_DATA_STORAGE_KEY);
-    return priceDataSanitizeConfig(raw ? JSON.parse(raw) : null);
+    return syncUnstashTokens('price', priceDataSanitizeConfig(raw ? JSON.parse(raw) : null));
   } catch (e) {
     return priceDataDefaultConfig();
   }
@@ -514,7 +586,10 @@ function priceDataLoadConfig() {
 function priceDataSaveConfig(cfg) {
   try {
     if (typeof localStorage === 'undefined') return false;
-    localStorage.setItem(PRICE_DATA_STORAGE_KEY, JSON.stringify(priceDataSanitizeConfig(cfg)));
+    var out = priceDataSanitizeConfig(cfg);
+    // A separate Price Data sign-in follows the Records sync's choice.
+    syncStashTokens('price', out, syncTokensPersist(syncLoadConfigStored()));
+    localStorage.setItem(PRICE_DATA_STORAGE_KEY, JSON.stringify(out));
     return true;
   } catch (e) {
     return false;
