@@ -168,8 +168,11 @@ function isValidLedgerLabel(v) {
   return String(v).trim().length <= 80;
 }
 
+// Code -> label, prototype-less (dict): a code may be any text, including
+// "constructor" or "__proto__", and must read as data, never as a
+// built-in of Object.prototype.
 function normalizeLedgerLabels(map) {
-  var out = {};
+  var out = dict();
   if (!map || typeof map !== 'object' || Array.isArray(map)) return out;
   Object.keys(map).forEach(function (k) {
     if (typeof k !== 'string') return;

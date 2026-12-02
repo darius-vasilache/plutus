@@ -164,7 +164,7 @@ function findLedgerLabel(st, accountId, code, scopeIds) {
   var chartAcc = scope[0];
   try {
     var eff = ledgerChartFor(st, chartAcc);
-    if (eff && eff[code]) return String(eff[code]);
+    if (eff && Object.prototype.hasOwnProperty.call(eff, code) && eff[code]) return String(eff[code]);
   } catch (e) { /* ignore */ }
   var found = '';
   try {
@@ -200,7 +200,7 @@ function learnLedgerLabel(st, trade) {
       if (!st.settings || typeof st.settings !== 'object') return;
       map = st.settings.ledgerLabels;
       if (!map || typeof map !== 'object' || Array.isArray(map)) {
-        map = {};
+        map = dict();
         st.settings.ledgerLabels = map;
       }
     }

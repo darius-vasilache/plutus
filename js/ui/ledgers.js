@@ -129,7 +129,7 @@ function appendLedgerList(host, tree, ccy, opts) {
   var list = document.createElement('div');
   list.className = 'ledger-list';
   list.setAttribute('data-ledger-account', chartId);
-  var collapsed = (key && ledgerCollapsed[key]) || {};
+  var collapsed = (key && ledgerCollapsed[key]) || dict();
   (function walk(nodes, depth) {
     nodes.forEach(function (n) {
       var kids = (n.kids && n.kids.length) ? n.kids : [];
@@ -146,7 +146,7 @@ function appendLedgerList(host, tree, ccy, opts) {
     var tog = e.target.closest('[data-ledger-toggle]');
     if (tog) {
       var tc = tog.getAttribute('data-ledger-toggle');
-      var set = (key && ledgerCollapsed[key]) || (ledgerCollapsed[key] = {});
+      var set = (key && ledgerCollapsed[key]) || (ledgerCollapsed[key] = dict());
       if (set[tc]) delete set[tc]; else set[tc] = true;
       render();
       return;
@@ -329,7 +329,7 @@ function buildGroupLedgers(st, mainAcc, members, host, dtrades, headerMain) {
   }
   appendLedgerList(host, tree, gCcy, { key: mainAcc.id, chartId: mainAcc.id, scope: ids });
   try {
-    var vset = {};
+    var vset = dict();
     ids.forEach(function (sid) {
       ledgerViolations(st, sid).forEach(function (c) { vset[c] = true; });
     });
@@ -466,7 +466,7 @@ function buildAssetLedgers(st, acc, dtrades, main, host) {
 // account's records, which then surface under Unlabeled income/expenses.
 // Collapse state is per-account and in-session: toggling a parent hides its
 // whole subtree until expanded again (render rebuilds from this map).
-var ledgerCollapsed = {};
+var ledgerCollapsed = dict();
 var ledgerDialogAccountId = null;
 var ledgerDialogEditingCode = null;
 var ledgerDialogScope = null;
@@ -571,7 +571,7 @@ function cloneLedgerState(st) {
   ((st && st.accounts) || []).forEach(function (a) {
     var n = copyObj(a);
     if (a && a.ledgers && typeof a.ledgers === 'object' && !Array.isArray(a.ledgers)) {
-      n.ledgers = copyObj(a.ledgers);
+      n.ledgers = cloneJson(a.ledgers);
     }
     c.accounts.push(n);
   });
@@ -653,7 +653,7 @@ function deleteAccountLedger(accountId, code, scopeIds) {
   var acc = accountById(st, accountId);
   if (!acc) return;
   var effective = ledgerChartFor(st, accountId);
-  var allSet = {};
+  var allSet = dict();
   Object.keys(effective).forEach(function (k) { var ck = String(k).trim(); if (ck) allSet[ck] = true; });
   (st.trades || []).forEach(function (t) {
     if (!inScope(t)) return;
@@ -661,7 +661,7 @@ function deleteAccountLedger(accountId, code, scopeIds) {
     if (kc) allSet[kc] = true;
   });
   var subs = ledgerDescendantsOf(code, Object.keys(allSet));
-  var doomedSet = {};
+  var doomedSet = dict();
   doomedSet[code] = true;
   subs.forEach(function (c) { doomedSet[c] = true; });
   var recCount = 0;
@@ -670,7 +670,7 @@ function deleteAccountLedger(accountId, code, scopeIds) {
     var c = (t.ledger === undefined || t.ledger === null) ? '' : String(t.ledger).trim();
     if (c && doomedSet[c]) recCount++;
   });
-  var label = effective[code] ? code + ' · ' + effective[code] : code;
+  var label = Object.prototype.hasOwnProperty.call(effective, code) && effective[code] ? code + ' · ' + effective[code] : code;
   var subTxt = subs.length ? ' Also deletes ' + subs.length + ' sub-ledger' + (subs.length === 1 ? '' : 's') + ' underneath (' + subs.slice().sort().join(', ') + ').' : '';
   var unlabeledNoun = scope.length > 1 ? 'the Unlabeled buckets' : 'Unlabeled income/expenses';
   var recTxt = recCount ? ' ' + recCount + ' record' + (recCount === 1 ? '' : 's') + ' lose' + (recCount === 1 ? 's' : '') + ' their ledger and move under ' + unlabeledNoun + ' (totals unchanged).' : ' No records use it.';
