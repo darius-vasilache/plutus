@@ -317,7 +317,7 @@ function syncTradeTypeUIBase() {
     setHidden('t-feefiat-row', true);
     setHidden('t-networkfee-row', true);
     setLabel('t-qty-label', type === 'custody-in' ? 'Quantity received' : 'Quantity handed over');
-    setLabel('t-qty-hint', 'Tracked in the wallet balance, but excluded from owned holdings, net worth and all performance metrics.');
+    setLabel('t-qty-hint', 'The third-party amount is tracked in the wallet balance but excluded from owned holdings, net worth and performance. Any network fee entered below is separate and paid from your own funds.');
     var cc = document.getElementById('t-custom-ccy'); if (cc) cc.hidden = true;
     var ccl = document.getElementById('t-custom-ccy-label'); if (ccl) ccl.hidden = true;
   }
@@ -370,7 +370,7 @@ function syncTradeTypeUIBase() {
   }
   if (isCustody) {
     setLabel('t-qty-label', type === 'custody-in' ? 'Quantity received' : 'Quantity handed over');
-    setLabel('t-qty-hint', 'Tracked in the wallet balance, but excluded from owned holdings, net worth and all performance metrics.');
+    setLabel('t-qty-hint', 'The third-party amount is tracked in the wallet balance but excluded from owned holdings, net worth and performance. Any network fee entered below is separate and paid from your own funds.');
   }
   try {
     var totalPh = document.getElementById('t-total');
