@@ -72,6 +72,11 @@ async function run() {
   assert.equal(feePosition.realized, -10);
   assert.equal(feePortfolio.totals.feesCryptoQty, 0.001);
   assert.equal(feePortfolio.totals.feesCryptoMain, 10);
+  const fifoFeePortfolio = C.computePortfolio([ownBuy, receipt, feeHandover], {}, 'fifo');
+  const fifoFeePosition = fifoFeePortfolio.byAccount.wallet.get('BTC');
+  assert.equal(fifoFeePosition.qtyHeld, 0.099);
+  assert.equal(fifoFeePosition.realized, -10);
+  assert.equal(fifoFeePortfolio.totals.feesCryptoQty, 0.001);
   console.log('Third-party custody accounting tests passed.');
 }
 run().catch(err => { console.error(err); process.exitCode = 1; });
