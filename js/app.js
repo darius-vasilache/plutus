@@ -155,13 +155,47 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof d
 }
 
 // Surface unexpected errors visibly so users can report them with the version above.
+function showAppErrorBanner(message) {
+  try {
+    showBanner('App error — please report this text plus your app version (bottom of page).', 'error', {
+      title: 'App error',
+      lines: [String(message || 'unknown error'), 'Version ' + APP_VERSION]
+    });
+  } catch (err) { /* ignore */ }
+}
+
+// A promise that fails with nobody handling it is the async form of an
+// uncaught error, so it gets the same banner, but only when the failure was
+// raised in this app's own scripts (its stack names one of this site's /js/
+// files): analytics, Google sign-in and browser extensions reject promises
+// of their own that are not ours to report. A request that was aborted or
+// found no network is not a bug (the views that need the data say so).
+// An error message already on screen stays: it is the specific one.
+function isReportableRejection(reason) {
+  if (!reason || typeof reason !== 'object') return false;
+  var name = String(reason.name || '');
+  if (name === 'AbortError' || name === 'TimeoutError' || name === 'NetworkError') return false;
+  if (name === 'TypeError' && /fetch|network|load failed|connection/i.test(String(reason.message || ''))) return false;
+  var stack = typeof reason.stack === 'string' ? reason.stack : '';
+  var origin = '';
+  try { origin = String(window.location.origin || ''); } catch (e) { origin = ''; }
+  if (!origin || origin === 'null') return false;
+  return stack.indexOf(origin + '/js/') !== -1;
+}
+
+function onUnhandledRejection(e) {
+  var reason = e ? e.reason : null;
+  if (!isReportableRejection(reason)) return;
+  try {
+    var b = document.getElementById('banner');
+    if (b && !b.hidden && b.classList.contains('show') && b.classList.contains('error')) return;
+  } catch (err) { /* show it */ }
+  showAppErrorBanner(reason.message || String(reason));
+}
+
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('error', function (e) {
-    try {
-      showBanner('App error — please report this text plus your app version (bottom of page).', 'error', {
-        title: 'App error',
-        lines: [String((e && e.message) || 'unknown error'), 'Version ' + APP_VERSION]
-      });
-    } catch (err) { /* ignore */ }
+    showAppErrorBanner(e && e.message);
   });
+  window.addEventListener('unhandledrejection', onUnhandledRejection);
 }
