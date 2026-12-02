@@ -27,11 +27,14 @@
   <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
 
-  <!-- CSP: limit outbound fetches to price APIs + Fonts plus the
-       user-configured encrypted-sync endpoints (OAuth + Drive/Dropbox/
-       MEGA-S4 APIs, any https: for self-hosted WebDAV/S3). Only
-       ciphertext ever leaves the browser; plaintext stays local. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https://www.google-analytics.com https://*.google-analytics.com https://www.googletagmanager.com; font-src 'self'; object-src 'self' blob:; frame-src https://accounts.google.com; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; connect-src 'self' https: api.coingecko.com api.gold-api.com raw.githubusercontent.com query1.finance.yahoo.com quote.cnbc.com api.allorigins.win api.codetabs.com api.kraken.com api.exchange.coinbase.com api.coinbase.com api.binance.com data-api.binance.vision coins.llama.fi www.okx.com api.crypto.com api.gateio.ws api.bitget.com api.bitvavo.com api.gemini.com api.backed.fi api.frankfurter.dev data-api.ecb.europa.eu open.er-api.com latest.currency-api.pages.dev cdn.jsdelivr.net www.floatrates.com stooq.com fonts.googleapis.com fonts.gstatic.com accounts.google.com oauth2.googleapis.com www.googleapis.com drive.googleapis.com api.dropboxapi.com content.dropboxapi.com www.dropbox.com www.googletagmanager.com www.google-analytics.com">
+  <!-- CSP. Scripts: this site, plus exactly two Google paths loaded on
+       demand (gtag.js after analytics consent, Google sign-in at Connect);
+       the paths matter: whole-host allowances on these hosts would admit
+       their script gadgets (JSONP, tag containers). connect-src allows
+       any https: host because sync can target the owner's own WebDAV or S3
+       server; only ciphertext ever leaves the browser. A host list next
+       to https: would be a no-op, so there is none. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com/gtag/ https://accounts.google.com/gsi/; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https://www.google-analytics.com https://*.google-analytics.com https://www.googletagmanager.com; font-src 'self'; object-src 'self' blob:; frame-src https://accounts.google.com; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; connect-src 'self' https:">
   <script src="/js/boot/consent-default.js?v=650"></script>
 
   <!-- Open Graph -->

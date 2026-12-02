@@ -9,12 +9,15 @@ on:
     paths:
       - "js/**"
       - "scripts/collect-market-history.py"
+      - "scripts/requirements-collector.txt"
       - "tests/test_market_history_collector.py"
       - "tests/live-price-fallback.test.js"
       - ".github/workflows/market-history.yml"
 
+# Read-only by default. Only the publish job, which runs no third-party
+# code, may write (and only the market-history data branch).
 permissions:
-  contents: write
+  contents: read
 
 # One writer at a time, including scheduled/manual/developing-triggered runs.
 concurrency:
@@ -24,23 +27,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
+  # Runs CCXT and the exchanges' answers: a read-only token, so even a
+  # compromised dependency could not push to any branch. Only the
+  # production repository's archive is read by the app, so forks and the
+  # development repository skip the whole workflow.
   collect:
+    if: github.repository == 'inoculens/plutus'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
     steps:
       - name: Check out the canonical developing source
         uses: actions/checkout@v5
         with:
           ref: developing
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - name: Install CCXT
-        run: python -m pip install --disable-pip-version-check "ccxt>=4.4,<5"
+      - name: Install CCXT (exact, hash-pinned)
+        run: python -m pip install --disable-pip-version-check --require-hashes -r scripts/requirements-collector.txt
 
       - name: Verify collector and application syntax
         run: |
@@ -58,8 +69,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/plutus-market-history
-          if git ls-remote --exit-code --heads origin market-history >/dev/null 2>&1; then
-            git fetch origin market-history
+          if git ls-remote --exit-code --heads "https://github.com/${GITHUB_REPOSITORY}.git" market-history >/dev/null 2>&1; then
+            git fetch "https://github.com/${GITHUB_REPOSITORY}.git" market-history
             git show FETCH_HEAD:market-history/daily.json > /tmp/plutus-market-history/previous.json
             mkdir -p market-history
             cp /tmp/plutus-market-history/previous.json market-history/daily.json
@@ -70,13 +81,53 @@ jobs:
       - name: Collect daily market history
         run: python scripts/collect-market-history.py
 
+      - name: Hand the archive to the publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-history
+          path: market-history/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Writes the data branch. Runs only git and a JSON sanity check of the
+  # collector's output (the collector already validated it in full).
+  publish:
+    needs: collect
+    if: github.repository == 'inoculens/plutus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+        with:
+          ref: developing
+          fetch-depth: 0
+
+      - name: Take the collected archive
+        uses: actions/download-artifact@v4
+        with:
+          name: market-history
+          path: /tmp/plutus-market-history/out
+
+      - name: Sanity-check the archive
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib
+          root = pathlib.Path('/tmp/plutus-market-history/out')
+          daily = json.loads((root / 'daily.json').read_text())
+          assert daily.get('schema') == 1, 'unexpected archive schema'
+          assert isinstance(daily.get('assets'), dict) and daily['assets'], 'archive has no assets'
+          for f in root.rglob('*.json'):
+              json.loads(f.read_text())
+          print('archive ok:', len(daily['assets']), 'assets')
+          PY
+
       - name: Publish archive to dedicated data branch
         run: |
           set -euo pipefail
-          mkdir -p /tmp/plutus-market-history
-          cp market-history/daily.json /tmp/plutus-market-history/daily.json
-          rm -rf market-history
-
           for attempt in 1 2 3; do
             if git ls-remote --exit-code --heads origin market-history >/dev/null 2>&1; then
               git fetch origin market-history
@@ -92,9 +143,10 @@ jobs:
               fi
             fi
 
+            rm -rf market-history
             mkdir -p market-history
-            cp /tmp/plutus-market-history/daily.json market-history/daily.json
-            git add market-history/daily.json
+            cp -R /tmp/plutus-market-history/out/. market-history/
+            git add -A market-history
 
             if ! git diff --cached --quiet; then
               git config user.name "sebaptcd"

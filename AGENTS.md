@@ -157,9 +157,14 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   preserve their established behavior.
 - `fetchLivePrice` single-symbol behavior and `refreshAllPrices` return
   shape are established contracts — extend, don't reshape.
-- New price APIs need a `SYMBOL_MAP` entry (verified against CoinGecko),
-  a `connect-src` host in the `index.html` CSP, and a manual-override
-  fallback path.
+- New price APIs need a `SYMBOL_MAP` entry (verified against CoinGecko)
+  and a manual-override fallback path. The CSP's `connect-src` is
+  `'self' https:` (sync may target the owner's own WebDAV/S3 server), so
+  there is no host list to extend. `script-src` allows exactly two Google
+  paths (`/gtag/`, `/gsi/`); never widen it to whole hosts. Security
+  headers live in the single `/*` rule of `netlify.toml`; other rules set
+  caching only. The static pages (privacy, credits, 404) run under their
+  own CSP with no inline scripts: their code is in `js/pages/`.
 - Live crypto prices are a consensus of many venues (`js/prices/venues.js`,
   `js/prices/consensus.js`). A ticker goes into a venue's `VENUE_SYMBOLS`
   list only after that venue's market was checked against the CoinGecko

@@ -68,8 +68,21 @@ function walk(dir) {
   return fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(d =>
     d.isDirectory() ? walk(dir + '/' + d.name) : (d.name.endsWith('.js') ? [dir + '/' + d.name] : []));
 }
+// js/pages/ holds the scripts of the static pages (privacy, credits, 404):
+// each must be loaded by one of them, never by the app.
+const STATIC_PAGES = ['404.html', 'privacy.html', 'credits.html'].map(p => fs.readFileSync(path.join(root, p), 'utf8'));
 for (const f of walk('js')) {
+  if (f.indexOf('js/pages/') === 0) {
+    assert.ok(!html.includes('/' + f), f + ' belongs to the static pages, not the app');
+    assert.ok(STATIC_PAGES.some(p => p.includes('src="/' + f + '?')), f + ' is not loaded by any static page');
+    continue;
+  }
   assert.ok(html.includes('src="/' + f + '?') || html.includes('src="/' + f + '"'), f + ' is not loaded by index.html');
+}
+// The static pages run under a CSP without inline scripts.
+for (const p of STATIC_PAGES) {
+  assert.ok(/<meta http-equiv="Content-Security-Policy"/.test(p), 'every static page has a CSP');
+  assert.ok(!/<script>/.test(p) && !/<script(?![^>]*\bsrc=)[^>]*>/.test(p.replace(/<script type="application\/ld\+json">/g, '')), 'no inline scripts on static pages');
 }
 
 console.log('script order checks passed (' + scripts.length + ' scripts)');

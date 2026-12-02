@@ -20,21 +20,8 @@
   <meta name="twitter:title" content="Privacy Policy — INOCULENS PLUTUS">
   <meta name="twitter:description" content="Business and portfolio data stays in your browser. Optional analytics only with consent.">
   <link rel="icon" href="/favicon.ico" sizes="any">
-  <script>
-    // Consent Mode v2 default (same as app): analytics denied until Accept.
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){window.dataLayer.push(arguments);}
-    window.gtag = window.gtag || gtag;
-    gtag('consent', 'default', {
-      ad_storage: 'denied',
-      ad_user_data: 'denied',
-      ad_personalization: 'denied',
-      analytics_storage: 'denied',
-      functionality_storage: 'denied',
-      personalization_storage: 'denied',
-      security_storage: 'granted'
-    });
-  </script>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.googletagmanager.com/gtag/; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://www.google-analytics.com https://*.google-analytics.com https://www.googletagmanager.com; connect-src 'self' https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; font-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'">
+  <script src="/js/boot/consent-default.js?v=650"></script>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
@@ -160,50 +147,6 @@
       <button type="button" id="cookie-accept" class="primary">Accept</button>
     </div>
   </div>
-  <script>
-  (function () {
-    var GA = 'G-0JEDV505S7', KEY = 'inoculens.consent.v1';
-    function read() {
-      try {
-        var r = localStorage.getItem(KEY);
-        if (!r) return null;
-        var v = JSON.parse(r);
-        return (v && (v.choice === 'accepted' || v.choice === 'declined')) ? v.choice : null;
-      } catch (e) { return null; }
-    }
-    function stub() {
-      window.dataLayer = window.dataLayer || [];
-      if (typeof window.gtag !== 'function') { window.gtag = function () { window.dataLayer.push(arguments); }; }
-    }
-    function load() {
-      if (window.__gaLoaded) return;
-      stub();
-      window.gtag('js', new Date());
-      window.gtag('config', GA, { anonymize_ip: true });
-      var s = document.createElement('script');
-      s.async = true;
-      s.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA;
-      document.head.appendChild(s);
-      window.__gaLoaded = true;
-    }
-    function apply(c) {
-      try { localStorage.setItem(KEY, JSON.stringify({ choice: c, at: new Date().toISOString() })); } catch (e) { /* ignore */ }
-      stub();
-      try { window.gtag('consent', 'update', { analytics_storage: c === 'accepted' ? 'granted' : 'denied', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' }); } catch (e) { /* ignore */ }
-      if (c === 'accepted') load();
-      var b = document.getElementById('cookie-banner');
-      if (b) b.hidden = true;
-    }
-    var banner = document.getElementById('cookie-banner');
-    var cur = read();
-    if (cur === 'accepted') { if (banner) banner.hidden = true; load(); }
-    else if (cur === 'declined') { if (banner) banner.hidden = true; }
-    else if (banner) { banner.hidden = false; }
-    var a = document.getElementById('cookie-accept');
-    if (a) a.addEventListener('click', function () { apply('accepted'); });
-    var d = document.getElementById('cookie-decline');
-    if (d) d.addEventListener('click', function () { apply('declined'); });
-  })();
-  </script>
+  <script src="/js/pages/static-consent.js?v=650" defer></script>
 </body>
 </html>
