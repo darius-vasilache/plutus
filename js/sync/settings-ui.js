@@ -798,19 +798,27 @@ function buildSyncSettings() {
   }
   var passEl = document.getElementById('sy-pass');
   if (passEl) {
+    var fpTimer = null;
     passEl.addEventListener('input', function () {
       var v = passEl.value || '';
       var fp = document.getElementById('sy-fp');
+      if (fpTimer) { try { clearTimeout(fpTimer); } catch (e0) { /* ignore */ } fpTimer = null; }
       if (!v) {
         if (fp) fp.textContent = 'Key fingerprint —';
       } else {
-        syncFingerprint(v).then(function (f) {
-          var cur = document.getElementById('sy-pass');
-          if (cur && cur.value === v) {
-            var fel = document.getElementById('sy-fp');
-            if (fel) fel.textContent = 'Key fingerprint ' + (f || '—');
-          }
-        });
+        // The fingerprint takes a slow derivation: work it out once typing
+        // pauses, not on every key.
+        if (fp) fp.textContent = 'Key fingerprint …';
+        fpTimer = setTimeout(function () {
+          fpTimer = null;
+          syncFingerprint(v).then(function (f) {
+            var cur = document.getElementById('sy-pass');
+            if (cur && cur.value === v) {
+              var fel = document.getElementById('sy-fp');
+              if (fel) fel.textContent = 'Key fingerprint ' + (f || '—');
+            }
+          });
+        }, 500);
       }
       try { syncToggleEncButtons(); } catch (e) { /* ignore */ }
     });

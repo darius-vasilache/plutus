@@ -93,13 +93,27 @@ function syncDecryptEnvelope(envelopeText, passphrase) {
 }
 
 // Short display fingerprint so two devices can check they typed the same
-// passphrase. Display-only; it never leaves the browser.
+// passphrase. Display-only; it never leaves the browser. It comes from the
+// same slow key derivation as the encryption key (PBKDF2-SHA256, SYNC_PBKDF2_
+// ITER rounds, a fixed label as salt): a fingerprint seen on a screen or a
+// screenshot must not let anyone test passphrase guesses faster than the
+// encrypted file itself does (a plain SHA-256 did). The last answer is
+// remembered, so panel refreshes do not derive it again.
+var SYNC_FP_SALT = 'plutus-sync-fingerprint-v2';
+var syncFpMemo = { pass: null, promise: null };
 function syncFingerprint(passphrase) {
   if (!passphrase) return Promise.resolve('');
-  return syncSha256(syncUtf8Encode('plutus-sync:' + passphrase)).then(function (h) {
-    var hex = syncHex(h).slice(0, 12);
+  if (syncFpMemo.pass === passphrase && syncFpMemo.promise) return syncFpMemo.promise;
+  var c = syncCryptoObj();
+  if (!c) return Promise.resolve('');
+  var p = c.subtle.importKey('raw', syncUtf8Encode(passphrase), { name: 'PBKDF2' }, false, ['deriveBits']).then(function (base) {
+    return c.subtle.deriveBits({ name: 'PBKDF2', salt: syncUtf8Encode(SYNC_FP_SALT), iterations: SYNC_PBKDF2_ITER, hash: 'SHA-256' }, base, 64);
+  }).then(function (bits) {
+    var hex = syncHex(new Uint8Array(bits)).slice(0, 12);
     return hex.slice(0, 4) + '-' + hex.slice(4, 8) + '-' + hex.slice(8, 12);
   }, function () {
     return '';
   });
+  syncFpMemo = { pass: passphrase, promise: p };
+  return p;
 }
