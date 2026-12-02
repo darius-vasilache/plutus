@@ -208,6 +208,7 @@ function readStoredState(raw) {
     ? parsed.trades.filter(function (t) { return isValidImportTrade(t, accountIds, accounts); })
     : [];
   var trades = validTrades.map(normalizeTradeForStore);
+  assignMissingRecordIds(trades); // deterministic: the same stored text always gets the same ids
   var accountFieldDamage = 0;
   var tradeFieldDamage = 0;
   if (Array.isArray(parsed.accounts)) {

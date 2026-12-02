@@ -98,7 +98,7 @@ function announceStorageRecovery() {
 
 function csvEsc(v) {
   var s = String(v === null || v === undefined ? '' : v);
-  if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  if (/[",\n\r]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
   return s;
 }
 

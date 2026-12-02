@@ -142,6 +142,13 @@ function importState(json, opts) {
     if (!isValidStakeRewards(data.accounts[dpa], data.accounts)) {
       throw new Error('import failed: invalid stake rewards for account ' + data.accounts[dpa].id);
     }
+    // A Lightning wallet whose block is invalid would silently become a plain
+    // BTC account (msat amounts, channels and its fold into the on-chain
+    // account lost): refuse the file instead, like debt and pending income.
+    var lnBlock = data.accounts[dpa].lightning;
+    if (lnBlock !== undefined && lnBlock !== null && !isValidLightningBlock(data.accounts[dpa], data.accounts)) {
+      throw new Error('import failed: invalid Lightning wallet for account ' + data.accounts[dpa].id);
+    }
   }
   if (!Array.isArray(data.trades)) {
     throw new Error('import failed: trades must be an array');
@@ -172,6 +179,7 @@ function importState(json, opts) {
   // Note: legacy files may carry settings.defaultAccountId; it is ignored.
   var normalizedSettings = normalizeSettings(data.settings, defaultState().settings);
   var mappedTrades = data.trades.map(normalizeTradeForStore);
+  assignMissingRecordIds(mappedTrades);
   // Drop quotes baked in the wrong fiat by the pre-fix freezer (exact live
   // override copies) so imports never reintroduce the nominal lie.
   try { dropBakedExecLocks(mappedTrades, priceOverrides); } catch (e) { /* repair never breaks import */ }
@@ -225,6 +233,7 @@ function importStateV1(data, opts) {
     copy.accountId = bySymbol[sym].id;
     return normalizeTradeForStore(copy);
   });
+  assignMissingRecordIds(trades);
   // Membership holds by construction; re-check via the extended validator
   // so a grouping bug can never silently persist a dangling trade.
   var accountIds = accounts.map(function (a) { return a.id; });

@@ -49,6 +49,22 @@ function cloneJson(v) {
   return o;
 }
 
+// Unique ids for accounts, records and their parts: time, a per-page
+// counter (two ids made in the same millisecond can never meet) and 64 bits
+// from the browser's secure random source (Math.random only where there is
+// none). Same alphabet as before ('t' + base36), so every id validator holds.
+var uidSeq = 0;
 function uid() {
-  return 't' + Date.now().toString(36) + Math.floor(Math.random() * 0xffffff).toString(36);
+  var rnd = '';
+  try {
+    var c = (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') ? crypto : null;
+    if (c) {
+      var a = new Uint32Array(2);
+      c.getRandomValues(a);
+      rnd = a[0].toString(36) + a[1].toString(36);
+    }
+  } catch (e) { rnd = ''; }
+  if (!rnd || rnd === '00') rnd = Math.floor(Math.random() * 0xffffffff).toString(36) + Math.floor(Math.random() * 0xffffffff).toString(36);
+  uidSeq = (uidSeq + 1) % 1679616; // 36^4
+  return 't' + Date.now().toString(36) + uidSeq.toString(36) + rnd;
 }
