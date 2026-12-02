@@ -364,6 +364,10 @@ function syncTradeTypeUIBase() {
     setLabel('t-total-hint', 'Full amount paid, including the fee below.');
     setLabel('t-toqty-hint', '');
   }
+  if (isCustody) {
+    setLabel('t-qty-label', type === 'custody-in' ? 'Quantity received' : 'Quantity handed over');
+    setLabel('t-qty-hint', 'Tracked in the wallet balance, but excluded from owned holdings, net worth and all performance metrics.');
+  }
   try {
     var totalPh = document.getElementById('t-total');
     if (totalPh) totalPh.placeholder = isSwap ? 'Auto — from historical rates' : 'e.g. 50000';
