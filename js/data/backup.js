@@ -5,6 +5,39 @@
 var APP_ID = 'inoculens-plutus';
 var STORE_VERSION = 2;
 
+// The local data a sync pull replaced, kept as an ordinary backup file
+// (Settings > Backups > "Download copy from before the last pull"), so a pull
+// that brought an unwanted copy (an older version restored on the drive, a
+// device that synced the wrong data) can be undone with Restore from file.
+// One copy, the latest; Clear all data removes it.
+var REPLACED_COPY_KEY = STORAGE_KEY + '.replaced';
+
+function keepReplacedCopy() {
+  try {
+    var st = loadState();
+    if ((!st.accounts || !st.accounts.length) && (!st.trades || !st.trades.length)) return false;
+    localStorage.setItem(REPLACED_COPY_KEY, JSON.stringify({ at: new Date().toISOString(), backup: exportState(st) }));
+    return true;
+  } catch (e) { return false; } // no room: the pull still goes ahead
+}
+
+function readReplacedCopy() {
+  try {
+    var raw = localStorage.getItem(REPLACED_COPY_KEY);
+    if (!raw) return null;
+    var d = JSON.parse(raw);
+    return (d && typeof d.backup === 'string' && typeof d.at === 'string') ? d : null;
+  } catch (e) { return null; }
+}
+
+function dropReplacedCopy() {
+  try {
+    var had = localStorage.getItem(REPLACED_COPY_KEY) !== null;
+    localStorage.removeItem(REPLACED_COPY_KEY);
+    return had;
+  } catch (e) { return false; }
+}
+
 // Shared by exportState and the strict variant: the normalized envelope parts
 // plus a count of stored records that cannot be exported (invalid accounts,
 // trades that fail import validation, unusable price overrides).

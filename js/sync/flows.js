@@ -234,6 +234,7 @@ function syncAdoptRemote(cfg, remotePlain) {
     if (isStorageWriteError(e)) throw e;
     throw new Error('sync failed: the drive backup is invalid (' + String((e && e.message) || e).slice(0, 160) + ').');
   }
+  syncLastPullKeptCopy = keepReplacedCopy();
   if (!saveStateGuarded(next)) return 'failed';
   cfg.lastSyncAt = new Date().toISOString();
   try {
@@ -628,6 +629,7 @@ function syncPullFlowRun() {
         try { syncRefreshHeaderIcon(); } catch (e3) { /* ignore */ }
         return 'cancelled';
       }
+      syncLastPullKeptCopy = keepReplacedCopy();
       if (!saveStateGuarded(next)) {
         syncRefreshSyncPanel({ keepStatus: true });
         try { syncRefreshHeaderIcon(); } catch (e4) { /* ignore */ }
@@ -823,6 +825,9 @@ function syncCheckOnLoad() {
   } catch (e) { /* never break boot */ }
 }
 
+// True when the latest pull kept the data it replaced (keepReplacedCopy).
+var syncLastPullKeptCopy = false;
+
 // Shared "a newer drive copy landed here" announcement: recount, refresh
 // quotes, and show one calm info line. Used by the page-load check and the
 // background watcher.
@@ -838,9 +843,12 @@ function syncAnnouncePull() {
     refreshPrices();
   } catch (e2) { /* ignore */ }
   try {
+    var kept = syncLastPullKeptCopy
+      ? ['The data it replaced is kept: Settings > Backups > Download copy from before the last pull.']
+      : [];
     showBanner('Pulled newer changes from the drive — this device had no unsynced changes, so nothing was lost (' + nAcc + ' accounts, ' + nTr + ' trades).', 'info', {
       title: 'Sync',
-      lines: ['Pulled the newer drive copy (' + nAcc + ' accounts, ' + nTr + ' trades). This device had no unsynced changes, so nothing was lost.']
+      lines: ['Pulled the newer drive copy (' + nAcc + ' accounts, ' + nTr + ' trades). This device had no unsynced changes, so nothing was lost.'].concat(kept)
     });
   } catch (e3) { /* ignore */ }
 }

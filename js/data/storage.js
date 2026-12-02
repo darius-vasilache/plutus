@@ -365,12 +365,17 @@ function saveState(s, opts) {
     localStorage.setItem(STORAGE_KEY, out);
   } catch (e) {
     // Rebuildable caches never stand between the owner and saving: when the
-    // origin's storage is full, drop their persisted copies and retry once.
-    if (!storageFreeCaches()) throw new Error('storage-unavailable');
-    try {
-      localStorage.setItem(STORAGE_KEY, out);
-    } catch (e2) {
-      throw new Error('storage-unavailable');
+    // origin's storage is full, drop their persisted copies and retry; the
+    // copy kept from before the last sync pull goes last.
+    var saved = false;
+    if (storageFreeCaches()) {
+      try { localStorage.setItem(STORAGE_KEY, out); saved = true; } catch (e2) { saved = false; }
+    }
+    if (!saved) {
+      var dropped = false;
+      try { dropped = dropReplacedCopy(); } catch (e3) { dropped = false; }
+      if (!dropped) throw new Error('storage-unavailable');
+      try { localStorage.setItem(STORAGE_KEY, out); } catch (e4) { throw new Error('storage-unavailable'); }
     }
   }
   lastSeenRaw = out;

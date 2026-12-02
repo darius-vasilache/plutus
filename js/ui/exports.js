@@ -41,6 +41,22 @@ function downloadRecoveryCopy() {
   downloadTextFile('plutus.inoculens.com-recovery-' + backupStamp() + '.txt', list[list.length - 1].raw, 'text/plain');
 }
 
+// The data the last sync pull replaced, as a backup file Restore accepts.
+function downloadReplacedCopy() {
+  var c = readReplacedCopy();
+  if (!c) { syncReplacedCopyButton(); return; }
+  downloadTextFile('plutus.inoculens.com-before-pull-' + String(c.at).slice(0, 10).replace(/-/g, '') + '.json', c.backup, 'application/json');
+}
+
+// The Backups button for that copy shows only while one is kept.
+function syncReplacedCopyButton() {
+  var b = (typeof document !== 'undefined') ? document.getElementById('s-replaced') : null;
+  if (!b) return;
+  var c = readReplacedCopy();
+  b.hidden = !c;
+  if (c) b.title = 'Saved ' + fmtDateTimeDmy(c.at) + ', before a pull from the drive replaced it';
+}
+
 // One calm banner when saved data was unreadable or partly rejected.
 function announceStorageRecovery() {
   var r = storageRecovery;
