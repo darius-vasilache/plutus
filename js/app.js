@@ -95,6 +95,7 @@ function init() {
   try { announceStorageRecovery(); } catch (e) { /* the notice never breaks boot */ }
   refreshPrices();
   try { startPriceAutoRefresh(); } catch (e) { /* prices still refresh on every action */ }
+  try { crossTabStart(); } catch (e) { /* other tabs' changes show on the next action */ }
   try { syncCheckOnLoad(); } catch (e) { /* the check never breaks boot */ }
   try {
     syncWatchStart();

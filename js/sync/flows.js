@@ -19,6 +19,33 @@ function syncSetBusy(on, note) {
   try { syncRefreshHeaderIcon(); } catch (e) { /* ignore */ }
 }
 
+// One sync flow at a time across every open tab of this app: tabs share
+// the local data and the sync settings, so two of them pushing or pulling
+// at once could overwrite each other's bookkeeping. Background runs
+// (auto-push, the watcher, the page-load check) skip when another tab holds
+// the lock and try again on their next trigger; manual ones wait for it.
+// Browsers without Web Locks run unlocked, as before.
+var SYNC_TAB_LOCK = 'plutus-sync';
+function syncWithTabLock(background, fn) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request(SYNC_TAB_LOCK, background ? { ifAvailable: true } : {}, function (lock) {
+        if (!lock) return 'busy-elsewhere';
+        return Promise.resolve(fn());
+      });
+    }
+  } catch (e) { /* run unlocked */ }
+  try { return Promise.resolve(fn()); } catch (e2) { return Promise.reject(e2); }
+}
+
+// A follow-up price-history sync after a records push or pull runs on its
+// own: its failure is already reported (priceDataReportFailure) and must not
+// surface as an unhandled rejection of the records flow.
+function priceDataSyncCatch(p) {
+  if (p && typeof p.then === 'function') p.then(null, function () { /* reported by priceDataReportFailure */ });
+  return p;
+}
+
 function syncLocalExportedAt(json) {
   try {
     var d = JSON.parse(json);
@@ -188,7 +215,10 @@ function syncAutoPush() {
   }
   if (!pass) return;
   try {
-    syncPushFlow({ auto: true });
+    syncWithTabLock(true, function () { return syncPushFlowRun({ auto: true }); }).then(function (r) {
+      // Another tab is syncing right now: try again after the debounce.
+      if (r === 'busy-elsewhere') syncScheduleAuto();
+    }, function () { /* the flow reports its own failures */ });
   } catch (e) { /* ignore */ }
 }
 
@@ -226,7 +256,18 @@ function syncAdoptRemote(cfg, remotePlain) {
   return 'pulled';
 }
 
-function syncPushFlow(opts) {  if (syncBusy) return;
+// Fire-and-forget entry points (callers never wait on a flow that may be
+// holding a confirm prompt open). The ...Run forms return the flow's promise
+// for syncWithTabLock, which keeps the cross-tab lock until it settles.
+function syncPushFlow(opts) {
+  syncPushFlowRun(opts);
+}
+
+function syncPullFlow() {
+  syncPullFlowRun();
+}
+
+function syncPushFlowRun(opts) {  if (syncBusy) return;
   if (syncChecking) {
     // A background drive read owns the connection right now; run the push as
     // soon as it settles so the newest state still goes up.
@@ -279,7 +320,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
   var localAt = syncLocalExportedAt(plain);
   var curHash = syncHashOfExport(plain);
   var baseHash = cfg.lastSyncedHash || '';
-  syncEncryptEnvelope(plain, pass).then(function (env) {
+  return syncEncryptEnvelope(plain, pass).then(function (env) {
     syncSetStatus('Uploading to ' + syncProviderLabel(cfg.provider) + '…');
     var locKey = syncLocationKey(cfg);
     // First save to a destination this device has never synced (or under
@@ -470,7 +511,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
       syncRefreshSyncPanel({ keepStatus: true });
       try { syncRefreshHeaderIcon(); } catch (e) { /* ignore */ }
       if (outcome === 'adopted' || outcome === 'pulled' || outcome === 'verified') {
-        priceDataSyncFlow({ automatic: auto });
+        priceDataSyncCatch(priceDataSyncFlow({ automatic: auto }));
       }
       return;
     }
@@ -487,7 +528,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
     try { syncRefreshHeaderIcon(); } catch (e) { /* ignore */ }
     clearBanner();
     syncSetStatus('Synced ' + fmtDateTimeDmy(now) + '.');
-    priceDataSyncFlow({ automatic: auto });
+    priceDataSyncCatch(priceDataSyncFlow({ automatic: auto }));
     // Attachments ride along: upload this device's blobs (skip-if-exists)
     // after the state lands. Best-effort — state is already synced, blobs
     // retry on the next push, so this never fails the sync itself.
@@ -523,7 +564,7 @@ function syncPushFlow(opts) {  if (syncBusy) return;
   });
 }
 
-function syncPullFlow() {
+function syncPullFlowRun() {
   if (syncBusy || syncChecking) return;
   var rd = syncReadForm();
   var cfg = rd.cfg;
@@ -545,7 +586,7 @@ function syncPullFlow() {
   } catch (e) {
     beforeJson = null;
   }
-  syncRemoteDownload(cfg).then(function (remoteText) {
+  return syncRemoteDownload(cfg).then(function (remoteText) {
     return syncDecryptEnvelope(remoteText, pass);
   }).then(function (plain) {
     var next;
@@ -610,7 +651,7 @@ function syncPullFlow() {
       clearBanner();
       syncSetStatus('Restored from ' + syncProviderLabel(cfg.provider) + '.');
       refreshPrices();
-      priceDataSyncFlow({ automatic: false });
+      priceDataSyncCatch(priceDataSyncFlow({ automatic: false }));
       closeDialog('settings-dialog');
       return 'pulled';
     });
@@ -631,6 +672,13 @@ function syncPullFlow() {
 // Resolves 'in-sync' | 'pulled' | 'local-only' | 'conflict' | 'skipped' |
 // 'unavailable' | 'unreachable' | 'unknown' | 'invalid' | 'busy'. Never rejects.
 function syncCheckRemoteNow() {
+  if (syncBusy || syncChecking) return Promise.resolve('busy');
+  return syncWithTabLock(true, syncCheckRemoteNowLocked).then(function (r) {
+    return r === 'busy-elsewhere' ? 'busy' : r;
+  }, function () { return 'unavailable'; });
+}
+
+function syncCheckRemoteNowLocked() {
   if (syncBusy || syncChecking) return Promise.resolve('busy');
   var rd = null;
   try {

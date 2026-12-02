@@ -60,7 +60,11 @@ function syncWatchFlush() {
   if (syncAfterCheck === 'push' || syncAfterCheck === 'auto') {
     var auto = syncAfterCheck === 'auto';
     syncAfterCheck = '';
-    try { syncPushFlow({ auto: auto }); } catch (e) { /* ignore */ }
+    try {
+      syncWithTabLock(auto, function () { return syncPushFlowRun({ auto: auto }); }).then(function (r) {
+        if (r === 'busy-elsewhere') syncScheduleAuto();
+      }, function () { /* the flow reports its own failures */ });
+    } catch (e) { /* ignore */ }
   }
 }
 

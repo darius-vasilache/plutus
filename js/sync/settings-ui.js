@@ -719,7 +719,7 @@ function syncConnectThenSync() {
     return;
   }
   try {
-    syncPushFlow();
+    syncWithTabLock(false, function () { return syncPushFlowRun(); }).then(null, function () { /* reported by the flow */ });
   } catch (e) {
     showBanner('Sync failed — your data was left untouched.', 'error', {
       title: 'Sync error',
@@ -825,7 +825,9 @@ function buildSyncSettings() {
   wireBtn('sy-connect', syncStartOAuth);
   wireBtn('sy-disconnect', syncDisconnect);
   wireBtn('sy-push', syncPushFlow);
-  wireBtn('sy-pull', syncPullFlow);
+  wireBtn('sy-pull', function () {
+    syncWithTabLock(false, function () { return syncPullFlowRun(); }).then(null, function () { /* reported by the flow */ });
+  });
   wireBtn('sy-cleanup', syncCleanupFlow);
   wireBtn('sy-enc-download', syncDownloadEncrypted);
   var up = document.getElementById('sy-enc-upload');
