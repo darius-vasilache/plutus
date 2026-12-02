@@ -142,7 +142,8 @@ var priceDataStartupPromise = Promise.resolve();
 
 function netWorthHistorySeriesCovers(series, start, end) {
   if (!series || !Array.isArray(series.points) || !series.points.length) return false;
-  var maxStale = (series.kind === 'crypto' ? 1.5 : 5) * 86400000;
+  var maxGap = (series.kind === 'crypto' ? 1.5 : 5) * 86400000;
+  var maxStale = (series.kind === 'crypto' ? 2 : 5) * 86400000;
   var maxLookahead = 36 * 60 * 60 * 1000;
   var previous = null;
   for (var i = 0; i < series.points.length; i++) {
@@ -159,7 +160,7 @@ function netWorthHistorySeriesCovers(series, start, end) {
     }
     if (previous === null) {
       if (at - start > maxLookahead) return false;
-    } else if (at - previous > maxStale) {
+    } else if (at - previous > maxGap) {
       return false;
     }
     previous = at;
@@ -698,7 +699,7 @@ function netWorthHistorySeriesPrice(series, at, main) {
   } else if (!picked) {
     return Promise.resolve(null);
   } else {
-    var maxStale = (series.kind === 'crypto' ? 1.5 : 5) * 86400000;
+    var maxStale = (series.kind === 'crypto' ? 2 : 5) * 86400000;
     if (at - picked.at > maxStale) return Promise.resolve(null);
   }
   var native = Number(picked.price);
