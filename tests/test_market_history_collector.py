@@ -538,11 +538,14 @@ class CollectorRunHealthTests(unittest.TestCase):
         self.assertEqual(COLLECTOR.main(), 0)
         self.age_archive(4)  # new days must be collected, so a venue outage really bites
         before = self.output.read_bytes()
+        assets_dir = self.output.parent / "assets"
+        assets_before = {p.name: p.read_bytes() for p in assets_dir.iterdir()}
         for sym in self.SYMBOLS:
             self.venue[("bitfinex", sym)] = {"throw": True}
         self.run_expect_refusal()
         self.assertEqual(self.output.read_bytes(), before)
-        self.assertEqual(sorted(p.name for p in self.output.parent.iterdir()), ["daily.json"], "no temp files left behind")
+        self.assertEqual(sorted(p.name for p in self.output.parent.iterdir()), ["assets", "daily.json"], "no temp files left behind")
+        self.assertEqual({p.name: p.read_bytes() for p in assets_dir.iterdir()}, assets_before, "per-asset files untouched by a refused run")
 
     def test_rerunning_a_successful_collection_is_idempotent(self):
         self.assertEqual(COLLECTOR.main(), 0)
@@ -583,6 +586,32 @@ class CollectorRunHealthTests(unittest.TestCase):
         COLLECTOR.check_run_health(4, 0, 1)  # 25% exactly: allowed
         with self.assertRaises(RuntimeError):
             COLLECTOR.check_run_health(4, 1, 1)
+
+
+class PerAssetFilesTests(unittest.TestCase):
+    def test_writes_one_file_per_asset_and_an_index(self):
+        import json
+        import tempfile
+        stamp = 1700006399999
+        archive = {
+            "schema": 1, "currency": "USD",
+            "assets": {"BTC": {"points": [[stamp, 37000.5, 2, ["coinbase", "kraken"]]]},
+                       "bad/sym": {"points": [[stamp, 1.0, 2, ["coinbase", "kraken"]]]}},
+            "coverage": {"BTC": {"first": "2023-11-14", "last": "2023-11-14", "days": 1}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            written = COLLECTOR.write_asset_files(archive, folder)
+            self.assertEqual(written, 1, "a symbol that is not a plain ticker gets no file")
+            btc = json.loads((folder / "assets" / "BTC.json").read_text())
+            self.assertEqual(btc["symbol"], "BTC")
+            self.assertEqual(btc["points"], archive["assets"]["BTC"]["points"])
+            self.assertEqual(btc["currency"], "USD")
+            index = json.loads((folder / "assets" / "index.json").read_text())
+            self.assertEqual(index["kind"], "index")
+            self.assertEqual(index["schema"], 1)
+            self.assertEqual(index["assets"], {"BTC": {"days": 1, "first": "2023-11-14", "last": "2023-11-14"}})
+            self.assertFalse(any(p.name.endswith(".tmp") for p in (folder / "assets").iterdir()), "no temp files left")
 
 
 if __name__ == "__main__":

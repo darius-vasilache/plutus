@@ -306,6 +306,47 @@ def write_archive_atomically(archive: dict, output: Path) -> None:
         raise
 
 
+ASSET_FILE_SYMBOL = re.compile(r"^[A-Z0-9._-]{1,24}$")
+
+
+def write_asset_files(archive: dict, folder: Path) -> int:
+    """Publish the archive per asset as well: market-history/assets/<SYM>.json
+    plus an index, so a browser downloads only the assets it holds (the whole
+    daily.json is several megabytes). Each file is written atomically; a
+    symbol that is not a plain ticker gets no file (it stays in daily.json).
+    Returns how many asset files were written."""
+    assets_dir = folder / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    index = {}
+    written = 0
+    for symbol, asset in sorted(archive.get("assets", {}).items()):
+        if not ASSET_FILE_SYMBOL.match(symbol):
+            log.warning("%s: no per-asset file (unexpected characters); daily.json still holds it", symbol)
+            continue
+        points = asset.get("points") or []
+        coverage = archive.get("coverage", {}).get(symbol, {})
+        write_archive_atomically({
+            "schema": 1,
+            "currency": archive.get("currency", "USD"),
+            "symbol": symbol,
+            "points": points,
+            "coverage": coverage,
+        }, assets_dir / f"{symbol}.json")
+        index[symbol] = {
+            "days": len(points),
+            "first": coverage.get("first"),
+            "last": coverage.get("last"),
+        }
+        written += 1
+    write_archive_atomically({
+        "schema": 1,
+        "kind": "index",
+        "currency": archive.get("currency", "USD"),
+        "assets": index,
+    }, assets_dir / "index.json")
+    return written
+
+
 def load_previous() -> tuple[dict, dict, int]:
     if not OUTPUT.exists():
         return {}, {}, 0
@@ -507,6 +548,8 @@ def main() -> int:
             log.warning("%s: %d calendar days are missing inside the stored range", symbol, meta["missingDays"])
     write_archive_atomically(archive, OUTPUT)
     log.info("Wrote %s (%d assets)", OUTPUT, len(archive["assets"]))
+    files = write_asset_files(archive, OUTPUT.parent)
+    log.info("Wrote %d per-asset files and their index", files)
     return 0
 
 

@@ -55,7 +55,7 @@ const DAY = 86400000;
 const dayIso = i => new Date(Date.UTC(2014, 0, 1) + i * DAY).toISOString().slice(0, 10);
 function reset() {
   C.histNetReset();
-  vm.runInContext('histFailKeys = {}; histInflight = {}; histNeeded = dict(); histPriceCache = null; netWorthPublicArchivePromise = null;', C);
+  vm.runInContext('histFailKeys = {}; histInflight = {}; histNeeded = dict(); histPriceCache = null; netWorthPublicArchivePromise = null; plutusArchiveIndexPromise = null; plutusArchiveAssetPromises = {};', C);
   store.clear();
   capacity = Infinity;
 }
