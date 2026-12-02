@@ -260,6 +260,13 @@ function exactQtyHeldMap(allTrades) {
           var custodyTake = sc < custodyHeld ? sc : custodyHeld;
           add(key, sym, -custodyTake);
           custodyDb.set(key, custodyHeld - custodyTake);
+          // The handover fee is a separate outflow from owned inventory.
+          var custodyFeeSc = exactScaledOf(t.networkFee, d);
+          if (custodyFeeSc !== null && custodyFeeSc > 0n) {
+            var ownedAvailable = held(key);
+            var ownedFeeTake = custodyFeeSc < ownedAvailable ? custodyFeeSc : ownedAvailable;
+            if (ownedFeeTake > 0n) add(key, sym, -ownedFeeTake);
+          }
         }
       }
       continue;
