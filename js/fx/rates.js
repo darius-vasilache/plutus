@@ -507,6 +507,17 @@ function fxCacheKey(date, from, to) {
   return String(date) + '|' + String(from).toUpperCase() + '|' + String(to).toUpperCase();
 }
 
+// Gives localStorage room back to the portfolio itself (see saveState): drops
+// the persisted copy of this rebuildable cache; the memory copy stays.
+function fxCacheReleaseStorage() {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    var had = localStorage.getItem(FXCACHE_KEY) !== null;
+    localStorage.removeItem(FXCACHE_KEY);
+    return had;
+  } catch (e) { return false; }
+}
+
 function loadFxCache(reload) {
   if (fxCacheStore !== null && !reload) return fxCacheStore;
   fxCacheStore = {};

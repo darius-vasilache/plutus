@@ -95,10 +95,27 @@ function init() {
   try { announceStorageRecovery(); } catch (e) { /* the notice never breaks boot */ }
   refreshPrices();
   try { startPriceAutoRefresh(); } catch (e) { /* prices still refresh on every action */ }
+  try { crossTabStart(); } catch (e) { /* other tabs' changes show on the next action */ }
   try { syncCheckOnLoad(); } catch (e) { /* the check never breaks boot */ }
   try {
     syncWatchStart();
   } catch (e) { /* the watch never breaks boot */ }
+  try { registerShellWorker(); } catch (e) { /* the app works without it, only not offline */ }
+}
+
+// The service worker (/sw.js) keeps the app's own files so an installed app
+// opens without network. Registered after the page has loaded, so it never
+// competes with the first paint, and only on https (local development, test
+// servers and file:// pages never get one).
+function registerShellWorker() {
+  if (typeof navigator === 'undefined' || !navigator.serviceWorker || typeof window === 'undefined') return false;
+  if (!window.location || window.location.protocol !== 'https:') return false;
+  function go() {
+    try { navigator.serviceWorker.register('/sw.js').then(null, function () { /* offline start stays unavailable */ }); } catch (e) { /* ignore */ }
+  }
+  if (document.readyState === 'complete') go();
+  else window.addEventListener('load', go, { once: true });
+  return true;
 }
 
 // Runs the baked-quote repair once per page load (see dropBakedExecLocks).
@@ -117,10 +134,15 @@ function repairBakedExecLocksOnce() {
 }
 
 // --- Boot wiring (runs once, when this last script loads) ---
-// DOMContentLoaded handlers, in this order: the app, the OAuth redirect of
-// a sync sign-in, the cookie banner, the floating dock. The banner and the
-// dock also run at once when the document is already parsed (deferred
-// scripts run while readyState is 'interactive').
+// DOMContentLoaded handlers, in this order: the app, the cookie banner, the
+// floating dock. The banner and the dock also run at once when the document
+// is already parsed (deferred scripts run while readyState is
+// 'interactive'). The sign-in popup of a sync drive comes back to this page
+// with the code in its address: it only hands the code to the window that
+// opened it and closes (syncHandleOAuthRedirect). It never boots the app:
+// no paint, no price, rate or sync requests, no analytics on a page whose
+// address holds a sign-in code, and no writes to the storage it shares
+// with the app's own window.
 function whenParsed(fn, alsoNow) {
   document.addEventListener('DOMContentLoaded', fn);
   if (!alsoNow) return;
@@ -130,21 +152,58 @@ function whenParsed(fn, alsoNow) {
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-  whenParsed(init);
-  whenParsed(syncHandleOAuthRedirect);
-  whenParsed(consentInitBanner, true);
-  whenParsed(dockFooterInit, true);
-  whenParsed(dockShapeInit, true);
+  if (syncOAuthCallbackQuery()) {
+    whenParsed(syncHandleOAuthRedirect);
+  } else {
+    whenParsed(init);
+    whenParsed(consentInitBanner, true);
+    whenParsed(dockFooterInit, true);
+    whenParsed(dockShapeInit, true);
+  }
 }
 
 // Surface unexpected errors visibly so users can report them with the version above.
+function showAppErrorBanner(message) {
+  try {
+    showBanner('App error — please report this text plus your app version (bottom of page).', 'error', {
+      title: 'App error',
+      lines: [String(message || 'unknown error'), 'Version ' + APP_VERSION]
+    });
+  } catch (err) { /* ignore */ }
+}
+
+// A promise that fails with nobody handling it is the async form of an
+// uncaught error, so it gets the same banner, but only when the failure was
+// raised in this app's own scripts (its stack names one of this site's /js/
+// files): analytics, Google sign-in and browser extensions reject promises
+// of their own that are not ours to report. A request that was aborted or
+// found no network is not a bug (the views that need the data say so).
+// An error message already on screen stays: it is the specific one.
+function isReportableRejection(reason) {
+  if (!reason || typeof reason !== 'object') return false;
+  var name = String(reason.name || '');
+  if (name === 'AbortError' || name === 'TimeoutError' || name === 'NetworkError') return false;
+  if (name === 'TypeError' && /fetch|network|load failed|connection/i.test(String(reason.message || ''))) return false;
+  var stack = typeof reason.stack === 'string' ? reason.stack : '';
+  var origin = '';
+  try { origin = String(window.location.origin || ''); } catch (e) { origin = ''; }
+  if (!origin || origin === 'null') return false;
+  return stack.indexOf(origin + '/js/') !== -1;
+}
+
+function onUnhandledRejection(e) {
+  var reason = e ? e.reason : null;
+  if (!isReportableRejection(reason)) return;
+  try {
+    var b = document.getElementById('banner');
+    if (b && !b.hidden && b.classList.contains('show') && b.classList.contains('error')) return;
+  } catch (err) { /* show it */ }
+  showAppErrorBanner(reason.message || String(reason));
+}
+
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('error', function (e) {
-    try {
-      showBanner('App error — please report this text plus your app version (bottom of page).', 'error', {
-        title: 'App error',
-        lines: [String((e && e.message) || 'unknown error'), 'Version ' + APP_VERSION]
-      });
-    } catch (err) { /* ignore */ }
+    showAppErrorBanner(e && e.message);
   });
+  window.addEventListener('unhandledrejection', onUnhandledRejection);
 }

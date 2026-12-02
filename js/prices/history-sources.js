@@ -41,21 +41,17 @@ function fetchHistoricalCryptoPrice(symbol, dateStr, vs) {
   var gd = toCoingeckoDate(dateStr);
   var url = 'https://api.coingecko.com/api/v3/coins/' + encodeURIComponent(id) +
     '/history?date=' + encodeURIComponent(gd);
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  if (!capturedFetch) return Promise.resolve(null);
+  if (typeof window === 'undefined' || !window.fetch) return Promise.resolve(null);
   function krakenFallback() { return fetchKrakenHistory(sym, dateStr, cur); }
   function deepFallback() {
     return krakenFallback().then(function (kp) {
       if (isFinite(kp) && kp > 0) { histDiagClear(sym, dateStr.slice(0, 10), cur); return kp; }
-      return fetchStooqCryptoHistory(sym, dateStr, cur).then(function (sp) {
-        if (isFinite(sp) && sp > 0) return sp;
-        return fetchCoinbaseHistory(sym, dateStr, cur);
-      });
+      return fetchStooqCryptoHistory(sym, dateStr, cur);
     });
   }
   var day10 = dateStr.slice(0, 10);
   function coingeckoAndBeyond() {
-  return capturedFetch(url).then(function (res) {
+  return histNetFetch(url).then(function (res) {
     if (!res.ok) throw new Error('price-http-' + res.status);
     return res.json();
   }, function () { throw new Error('price-unreachable'); }).then(function (data) {
@@ -86,15 +82,15 @@ function fetchHistoricalCryptoPrice(symbol, dateStr, vs) {
     return deepFallback();
   });
   }
-  // Most reliable source first: Coinbase public candles (no key, generous
-  // limits, deep history, CORS-open). The rest of the chain follows on a miss.
-  // Second: the public Plutus daily archive (98 assets, USD daily closes
-  // built by the market-history workflow). It covers assets the majors-only
-  // sources above do not, and goes further back than CoinGecko's free window.
-  return fetchCoinbaseHistory(sym, dateStr, cur).then(function (cb) {
-    if (isFinite(cb) && cb > 0) return cb;
-    return fetchArchiveHistory(sym, dateStr, cur).then(function (ap) {
-      if (isFinite(ap) && ap > 0) return ap;
+  // The public Plutus daily archive first: one download serves every day of
+  // every covered asset (USD closes corroborated by several trusted exchanges,
+  // built by the market-history workflow), so a large ledger needs no
+  // per-day requests at all. On a miss: Coinbase public candles (no key,
+  // deep history), then CoinGecko, Kraken and Stooq.
+  return fetchArchiveHistory(sym, dateStr, cur).then(function (ap) {
+    if (isFinite(ap) && ap > 0) return ap;
+    return fetchCoinbaseHistory(sym, dateStr, cur).then(function (cb) {
+      if (isFinite(cb) && cb > 0) return cb;
       return coingeckoAndBeyond();
     });
   });
@@ -154,9 +150,8 @@ function fetchKrakenHistory(sym, dateStr, vs) {
   if (!isFinite(start) || start <= 0) return Promise.resolve(null);
   var url = 'https://api.kraken.com/0/public/OHLC?pair=' + encodeURIComponent(s + fiat) +
     '&interval=1440&since=' + Math.max(0, start - 172800);
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  if (!capturedFetch) return Promise.resolve(null);
-  return capturedFetch(url).then(function (res) {
+  if (typeof window === 'undefined' || !window.fetch) return Promise.resolve(null);
+  return histNetFetch(url).then(function (res) {
     if (!res.ok) throw new Error('kraken-http-' + res.status);
     return res.json();
   }).then(function (data) {
@@ -213,9 +208,8 @@ function fetchStooqCryptoHistory(sym, dateStr, vs) {
   var compact = toStooqDay(day);
   var url = 'https://stooq.com/q/d/l/?s=' + encodeURIComponent(sq) +
     '&d1=' + encodeURIComponent(compact) + '&d2=' + encodeURIComponent(compact) + '&i=d';
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  if (!capturedFetch) return Promise.resolve(null);
-  return capturedFetch(url).then(function (res) {
+  if (typeof window === 'undefined' || !window.fetch) return Promise.resolve(null);
+  return histNetFetch(url).then(function (res) {
     if (!res.ok) throw new Error('stooq-http-' + res.status);
     return res.text();
   }).then(function (csv) {
@@ -236,7 +230,7 @@ function fetchStooqCryptoHistory(sym, dateStr, vs) {
 }
 
 // Coinbase Exchange public candles, daily granularity (no key, CORS-enabled).
-// Primary history source (tried first): majors' USD books, converted at
+// Tried right after the public archive: majors USD books, converted at
 // the official (ECB-first) fixing of that day.
 var COINBASE_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'DOT', 'LTC', 'BCH'];
 function fetchCoinbaseHistory(sym, dateStr, vs) {
@@ -254,9 +248,8 @@ function fetchCoinbaseHistory(sym, dateStr, vs) {
   var url = 'https://api.exchange.coinbase.com/products/' + encodeURIComponent(s + '-' + fiat) +
     '/candles?start=' + encodeURIComponent(day + 'T00:00:00Z') +
     '&end=' + encodeURIComponent(day + 'T23:59:59Z') + '&granularity=86400';
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  if (!capturedFetch) return Promise.resolve(null);
-  return capturedFetch(url).then(function (res) {
+  if (typeof window === 'undefined' || !window.fetch) return Promise.resolve(null);
+  return histNetFetch(url).then(function (res) {
     if (!res.ok) throw new Error('coinbase-http-' + res.status);
     return res.json();
   }).then(function (data) {
@@ -292,12 +285,11 @@ function fetchHistoricalStockPrice(symbol, dateStr, vs) {
   var cur = String(priceDefaultVs(vs)).trim().toUpperCase();
   if (!isValidDateStr(dateStr)) return Promise.resolve(null);
   var wantDay = dateStr.slice(0, 10);
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  if (!capturedFetch) return Promise.resolve(null);
+  if (typeof window === 'undefined' || !window.fetch) return Promise.resolve(null);
   function stooqFallback() { return fetchHistoricalStockStooq(sym, wantDay, cur); }
   var yq = yahooSymbol(sym);
   if (!yq) return stooqFallback();
-  return fetchYahooHistory(yq, wantDay, cur, capturedFetch).then(function (r) { return r; }, function () { return stooqFallback(); });
+  return fetchYahooHistory(yq, wantDay, cur, histNetFetch).then(function (r) { return r; }, function () { return stooqFallback(); });
 }
 
 // Legacy Stooq daily closes with up to 5-day walk-back (kept as the stock
@@ -306,9 +298,8 @@ function fetchHistoricalStockPrice(symbol, dateStr, vs) {
 function fetchHistoricalStockStooq(sym, wantDay, cur) {
   var sq = stooqSymbol(sym);
   if (!sq || !isValidDateStr(wantDay)) return Promise.resolve(null);
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  if (!capturedFetch) return Promise.resolve(null);
-  return fetchStooqDailyClose(sq, wantDay, cur, capturedFetch);
+  if (typeof window === 'undefined' || !window.fetch) return Promise.resolve(null);
+  return fetchStooqDailyClose(sq, wantDay, cur, histNetFetch);
 }
 
 // One Stooq daily close for `sq` on `wantDay`, in `cur` (USD bridged at the
@@ -346,16 +337,15 @@ function fetchHistoricalCommodityPrice(symbol, dateStr, vs) {
   var cur = String(priceDefaultVs(vs)).trim().toUpperCase();
   if (!isValidDateStr(dateStr)) return Promise.resolve(null);
   var wantDay = dateStr.slice(0, 10);
-  var capturedFetch = (typeof window !== 'undefined' && window.fetch) ? window.fetch.bind(window) : null;
-  if (!capturedFetch) return Promise.resolve(null);
+  if (typeof window === 'undefined' || !window.fetch) return Promise.resolve(null);
   var sq = stooqCommoditySymbol(sym);
   function stooqFallback() {
     if (!sq) return Promise.resolve(null);
-    return fetchStooqDailyClose(sq, wantDay, cur, capturedFetch);
+    return fetchStooqDailyClose(sq, wantDay, cur, histNetFetch);
   }
   // Energy futures share the Yahoo history window with stocks.
   if (Object.prototype.hasOwnProperty.call(YAHOO_COMMODITY_MAP, sym)) {
-    return fetchYahooHistory(YAHOO_COMMODITY_MAP[sym], wantDay, cur, capturedFetch).then(function (r) { return r; }, function () { return stooqFallback(); });
+    return fetchYahooHistory(YAHOO_COMMODITY_MAP[sym], wantDay, cur, histNetFetch).then(function (r) { return r; }, function () { return stooqFallback(); });
   }
   return stooqFallback();
 }

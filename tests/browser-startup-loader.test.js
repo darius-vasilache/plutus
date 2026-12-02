@@ -52,11 +52,12 @@ async function openPage(browser, base, opts) {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, r => r.abort());
   await page.addInitScript((state) => {
     try { localStorage.setItem('inoculens.consent.v1', 'declined'); if (state) localStorage.setItem('inoculens.v2', state); } catch (e) { /* ignore */ }
-    window.__loaderLog = { hiddenAt: 0, animEnds: [] };
+    window.__loaderLog = { hiddenAt: 0, readyAt: 0, animEnds: [] };
     new MutationObserver(() => {
       const l = document.getElementById('app-loader');
+      if (l && l.getAttribute('data-app-ready') === '1' && !window.__loaderLog.readyAt) window.__loaderLog.readyAt = performance.now();
       if (l && l.hidden && !window.__loaderLog.hiddenAt) window.__loaderLog.hiddenAt = performance.now();
-    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['hidden', 'data-app-ready'] });
     document.addEventListener('animationend', e => {
       if (e.target.closest && e.target.closest('#app-loader')) window.__loaderLog.animEnds.push(performance.now());
     }, true);
@@ -106,6 +107,33 @@ async function openPage(browser, base, opts) {
     assert.equal(await page.evaluate(() => document.body.classList.contains('is-app-loading')), false, 'scroll lock released');
     breakApp = false;
     await ctx.close();
+  }
+
+  // 2b. Once per session: after the full intro, a reload in the same tab
+  //     skips it and uncovers the page as soon as the app is ready (well
+  //     before the intro's 2.3 s); a new session plays it again.
+  {
+    const { ctx, page, errors } = await openPage(browser, base, { state: heavyState(50) });
+    await page.waitForFunction(() => document.getElementById('app-loader').hidden, null, { timeout: 15000 });
+    await page.reload({ waitUntil: 'load' });
+    const quick = await page.evaluate(() => ({
+      running: document.getElementById('app-loader').classList.contains('is-running'),
+      mode: document.getElementById('app-loader').getAttribute('data-intro')
+    }));
+    assert.deepEqual(quick, { running: false, mode: 'skipped' }, 'no intro on a reload in the same session');
+    await page.waitForFunction(() => document.getElementById('app-loader').hidden, null, { timeout: 5000 });
+    // Timed from the app's ready signal, not from navigation: a busy machine
+    // can take over 2 s to boot a 50-record ledger, intro or not.
+    const reload = await page.evaluate(() => window.__loaderLog);
+    assert.ok(reload.readyAt > 0 && reload.hiddenAt >= reload.readyAt, 'uncovered once the app is ready');
+    assert.ok(reload.hiddenAt - reload.readyAt < 1000,
+      'uncovered right after the app is ready, without waiting for an intro (' + Math.round(reload.hiddenAt - reload.readyAt) + ' ms)');
+    assert.equal(await page.evaluate(() => uiBooted), true);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+    const fresh = await openPage(browser, base, { state: heavyState(10) });
+    assert.equal(await fresh.page.evaluate(() => document.getElementById('app-loader').classList.contains('is-running')), true, 'a new session plays the intro');
+    await fresh.ctx.close();
   }
 
   // 3. Reduced motion: no intro, revealed after load.

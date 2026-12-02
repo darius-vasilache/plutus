@@ -90,6 +90,10 @@ function syncPushAttachments(cfg, pass) {
   return chain.then(function () { return { up: up, skip: skipped }; },
     function () { return { up: up, skip: skipped }; });
 }
+// A downloaded attachment is stored only when it is what its record says:
+// one of the allowed file types (the record's own type wins; the file's
+// label is never trusted to make it HTML or anything else that could run in
+// the preview) and the bytes match the record's content hash.
 function syncPullAttachment(cfg, pass, meta) {
   var bc = syncBlobCfg(cfg, meta.hash);
   return syncRemoteDownload(bc).then(function (envText) {
@@ -97,10 +101,17 @@ function syncPullAttachment(cfg, pass, meta) {
   }).then(function (plain) {
     var d = JSON.parse(plain);
     if (!d || d.v !== 1 || typeof d.b64 !== 'string') throw new Error('sync failed: bad attachment file.');
+    var mime = ATTACH_MIMES.indexOf(String(meta.mime)) !== -1 ? String(meta.mime)
+      : (ATTACH_MIMES.indexOf(String(d.mime)) !== -1 ? String(d.mime) : '');
+    if (!mime) throw new Error('sync failed: the attachment is not a PDF, PNG or JPG file.');
     var bytes = syncB64decode(d.b64);
-    var blob = new Blob([bytes], { type: d.mime || meta.mime });
-    var full = { name: String(d.name || meta.name).slice(0, 120), mime: d.mime || meta.mime, size: bytes.length, hash: meta.hash };
-    return attPut(meta.hash, blob, full).then(function () { return { blob: blob, meta: full }; });
+    if (bytes.length > ATTACH_MAX_BYTES) throw new Error('sync failed: the attachment is larger than allowed.');
+    return attHashMatches(bytes, meta.hash).then(function (ok) {
+      if (!ok) throw new Error('sync failed: the attachment file does not match its record.');
+      var blob = new Blob([bytes], { type: mime });
+      var full = { name: String(d.name || meta.name).slice(0, 120), mime: mime, size: bytes.length, hash: meta.hash };
+      return attPut(meta.hash, blob, full).then(function () { return { blob: blob, meta: full }; });
+    });
   });
 }
 

@@ -20,12 +20,16 @@ m[1].split(';').map(s => s.trim()).filter(Boolean).forEach(d => { const p = d.sp
 assert.deepEqual(dirs['default-src'], ["'self'"]);
 assert.ok(dirs['script-src'], 'script-src is set');
 assert.ok(!dirs['script-src'].includes("'unsafe-inline'") && !dirs['script-src'].includes("'unsafe-eval'"), 'script-src has no unsafe-inline / unsafe-eval');
-assert.deepEqual(dirs['script-src'].slice().sort(), ["'self'", 'https://accounts.google.com', 'https://www.googletagmanager.com']);
+// Only the two Google script paths the app loads: whole-host allowances on
+// these hosts would admit their script gadgets (JSONP endpoints, tag
+// containers).
+assert.deepEqual(dirs['script-src'].slice().sort(), ["'self'", 'https://accounts.google.com/gsi/', 'https://www.googletagmanager.com/gtag/']);
 assert.deepEqual(dirs['base-uri'], ["'self'"]);
 assert.deepEqual(dirs['form-action'], ["'self'"]);
 assert.ok(dirs['object-src'] && dirs['object-src'].includes('blob:'), 'attachment embeds (blob:) stay allowed');
 assert.ok(dirs['img-src'].includes('blob:') && dirs['img-src'].includes('data:'), 'attachment images stay allowed');
 assert.ok(dirs['connect-src'].includes('https:'), 'user-chosen WebDAV / S3 hosts still reachable');
+assert.deepEqual(dirs['connect-src'], ["'self'", 'https:'], 'no host list next to https: (it would be a no-op that reads like a limit)');
 
 // No executable inline scripts: every <script> either has a src or is JSON-LD data.
 const scripts = [...html.matchAll(/<script\b([^>]*)>/gi)].map(x => x[1]);
@@ -49,13 +53,22 @@ const loaderTag = /<script src="\/js\/boot\/startup-loader\.js[^"]*"([^>]*)>/.ex
 assert.ok(loaderTag && !/defer|async/.test(loaderTag[1]), 'startup loader is a blocking script');
 assert.ok(html.indexOf('id="app-loader"') < html.indexOf('/js/boot/startup-loader.js'), 'startup loader follows the loader markup');
 
-// Headers for rewritten account URLs.
-for (const p of ['/account/*', '/account']) {
-  const re = new RegExp('\\[\\[headers\\]\\]\\s*\\n\\s*for = "' + p.replace(/[*/]/g, '\\$&') + '"[\\s\\S]*?(?=\\n\\[\\[|$)');
-  const blk = re.exec(toml);
-  assert.ok(blk, 'netlify.toml has a headers block for ' + p);
-  for (const h of ['X-Frame-Options = "DENY"', 'X-Content-Type-Options = "nosniff"', 'Referrer-Policy', 'Permissions-Policy']) {
-    assert.ok(blk[0].includes(h), p + ' sets ' + h);
-  }
+// Security headers: one rule for every path (the app shell, /account/<id>,
+// static pages, assets and 404s), and no other rule repeating any of them,
+// so no response carries two values of one header.
+const blocks = toml.split('[[headers]]').slice(1).map(b => ({ path: (/for = "([^"]+)"/.exec(b) || [])[1], body: b }));
+const all = blocks.find(b => b.path === '/*');
+assert.ok(all, 'netlify.toml has a headers block for /*');
+const SECURITY = ['X-Frame-Options', 'X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy', 'Strict-Transport-Security'];
+for (const h of ['X-Frame-Options = "DENY"', 'X-Content-Type-Options = "nosniff"', 'Referrer-Policy', 'Permissions-Policy', 'Strict-Transport-Security = "max-age=']) {
+  assert.ok(all.body.includes(h), '/* sets ' + h);
+}
+for (const b of blocks) {
+  if (b === all) continue;
+  for (const h of SECURITY) assert.ok(!b.body.includes(h + ' ='), b.path + ' repeats ' + h + ' (set it in /* only)');
+}
+for (const p of ['/', '/account/*', '/account', '/index.html']) {
+  const b = blocks.find(x => x.path === p);
+  assert.ok(b && /Cache-Control = "public, max-age=0, must-revalidate"/.test(b.body), p + ' is revalidated on every load');
 }
 console.log('csp-and-headers: ok');

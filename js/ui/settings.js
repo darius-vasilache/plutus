@@ -8,6 +8,7 @@
 function showSettingsTab(name) {
   var host = document.getElementById('settings-dialog-body');
   if (!host) return;
+  try { syncReplacedCopyButton(); } catch (e) { /* the button stays as it was */ }
   var want = 'overrides';
   Array.prototype.forEach.call(host.querySelectorAll('[data-settab]'), function (t) {
     if (t.getAttribute('data-settab') === name) want = name;
@@ -131,6 +132,7 @@ function buildSettings() {
     '<h3 class="set-heading">Backups ' + infoPill('Records live on this device. Download a JSON backup to keep a safe copy or move to another device. CSV exports are for spreadsheets and tax-lot review.') + '</h3>' +
     '<button id="s-download" type="button">Download backup</button>' +
     '<button id="s-recovery" type="button" style="display:none">Download recovery copy</button>' +
+    '<button id="s-replaced" type="button" hidden>Download copy from before the last pull</button>' +
     '<button id="s-csv-trades" type="button">Trades CSV</button>' +
     '<button id="s-csv-lots" type="button">FIFO tax lots CSV</button>' +
     '<span id="s-upload-label">Restore from file</span>' +
@@ -429,6 +431,8 @@ function buildSettings() {
   document.getElementById('s-download').addEventListener('click', downloadBackup);
   var recBtn = document.getElementById('s-recovery');
   if (recBtn) recBtn.addEventListener('click', downloadRecoveryCopy);
+  var repBtn = document.getElementById('s-replaced');
+  if (repBtn) repBtn.addEventListener('click', downloadReplacedCopy);
   var csvT = document.getElementById('s-csv-trades');
   if (csvT) csvT.addEventListener('click', downloadTradesCsv);
   var csvL = document.getElementById('s-csv-lots');

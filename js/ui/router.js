@@ -96,7 +96,8 @@ function route() {
     if (!st || !st.settings) st = defaultState();
     renderAccountDetail(st, id);
     var acc = accountById(st, id);
-    try { document.title = (acc ? accountPickLabel(acc) + ' — ' : '') + 'INOCULENS PLUTUS'; } catch (e) { /* ignore */ }
+    try { document.title = routeTitleFor(acc); } catch (e) { /* ignore */ }
+    try { consentNoteRoute(); } catch (e) { /* analytics is optional */ }
     var back = document.getElementById('acct-back');
     if (back && typeof back.focus === 'function') {
       try {
@@ -114,7 +115,8 @@ function route() {
   } else {
     det.hidden = true;
     home.hidden = false;
-    try { document.title = 'INOCULENS PLUTUS — Local-First Portfolio Tracker'; } catch (e) { /* ignore */ }
+    try { document.title = routeTitleFor(null); } catch (e) { /* ignore */ }
+    try { consentNoteRoute(); } catch (e) { /* analytics is optional */ }
     lastRouteId = null;
   }
   // Views just toggled: hidden-while-rendered content (e.g. the hero after
@@ -160,4 +162,15 @@ function syncTradeFab() {
   var hasTrades = Array.isArray(st.trades) && st.trades.length > 0;
   var fab = document.getElementById('fab-trade');
   if (fab) fab.hidden = !(inAccount && hasAccts && hasTrades);
+}
+
+// Tab title for a view. An account page names its account, except while
+// Google Analytics runs (the visitor accepted it): page titles go to Google
+// with every page view, and account names are the owner's data.
+function routeTitleFor(acc) {
+  var analytics = false;
+  try { analytics = consentAnalyticsActive(); } catch (e) { analytics = false; }
+  if (!acc) return 'INOCULENS PLUTUS — Local-First Portfolio Tracker';
+  if (analytics || !acc.name) return 'INOCULENS PLUTUS';
+  return accountPickLabel(acc) + ' — INOCULENS PLUTUS';
 }

@@ -208,6 +208,7 @@ function readStoredState(raw) {
     ? parsed.trades.filter(function (t) { return isValidImportTrade(t, accountIds, accounts); })
     : [];
   var trades = validTrades.map(normalizeTradeForStore);
+  assignMissingRecordIds(trades); // deterministic: the same stored text always gets the same ids
   var accountFieldDamage = 0;
   var tradeFieldDamage = 0;
   if (Array.isArray(parsed.accounts)) {
@@ -358,9 +359,25 @@ function saveState(s, opts) {
   try { prevRaw = localStorage.getItem(STORAGE_KEY); } catch (e) { prevRaw = null; }
   try {
     out = JSON.stringify(s);
-    localStorage.setItem(STORAGE_KEY, out);
   } catch (e) {
     throw new Error('storage-unavailable');
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY, out);
+  } catch (e) {
+    // Rebuildable caches never stand between the owner and saving: when the
+    // origin's storage is full, drop their persisted copies and retry; the
+    // copy kept from before the last sync pull goes last.
+    var saved = false;
+    if (storageFreeCaches()) {
+      try { localStorage.setItem(STORAGE_KEY, out); saved = true; } catch (e2) { saved = false; }
+    }
+    if (!saved) {
+      var dropped = false;
+      try { dropped = dropReplacedCopy(); } catch (e3) { dropped = false; }
+      if (!dropped) throw new Error('storage-unavailable');
+      try { localStorage.setItem(STORAGE_KEY, out); } catch (e4) { throw new Error('storage-unavailable'); }
+    }
   }
   lastSeenRaw = out;
   // The metadata change is saved: only now release blobs nothing references.
@@ -370,4 +387,13 @@ function saveState(s, opts) {
   // Any persisted change may make the drive copy stale: let auto-sync
   // (opt-in, Sync tab) schedule an encrypted push. Never breaks saving.
   try { syncScheduleAuto(); } catch (e) { /* ignore */ }
+}
+
+// Drops the persisted copies of the rebuildable price and rate caches
+// (their memory copies stay for this session). True when anything was freed.
+function storageFreeCaches() {
+  var freed = false;
+  try { if (histCacheReleaseStorage()) freed = true; } catch (e) { /* ignore */ }
+  try { if (fxCacheReleaseStorage()) freed = true; } catch (e) { /* ignore */ }
+  return freed;
 }

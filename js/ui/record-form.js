@@ -396,7 +396,7 @@ function syncTradeTypeUIBase() {
   try {
     var dl = document.getElementById('t-ledger-codes');
     if (dl && tradeLedgerAllowed(isCash, type)) {
-      var known = {};
+      var known = dict();
       try {
         var stL = loadState();
         var dlScope = null;

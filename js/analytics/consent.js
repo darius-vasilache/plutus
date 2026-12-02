@@ -7,6 +7,35 @@
 // portfolio store. Decline (or no choice) = gtag.js is never requested.
 var GA_MEASUREMENT_ID = 'G-0JEDV505S7';
 var CONSENT_KEY = 'inoculens.consent.v1';
+// What Google Analytics may see of a page: a fixed title and the address of
+// the view without an account id, a query (an OAuth code) or a fragment.
+// Account names live in document.title, so while analytics runs the router
+// uses this title instead (see routeTitleFor).
+var GA_SAFE_TITLE = 'INOCULENS PLUTUS';
+
+function consentSafeLocation() {
+  try {
+    if (typeof location === 'undefined') return '';
+    var origin = String(location.origin || (String(location.protocol || '') + '//' + String(location.host || '')));
+    var path = String(location.pathname || '/');
+    if (path.indexOf('/account') === 0) path = '/account';
+    return origin + path;
+  } catch (e) { return ''; }
+}
+
+// True while Google Analytics is loaded with the visitor's consent.
+function consentAnalyticsActive() {
+  try {
+    return typeof window !== 'undefined' && !!window.__gaLoaded && consentRead() === 'accepted';
+  } catch (e) { return false; }
+}
+
+// Keeps every later event (including automatic page views on navigation)
+// on the safe title and address. Called after each route change.
+function consentNoteRoute() {
+  if (!consentAnalyticsActive()) return;
+  try { window.gtag('set', { page_title: GA_SAFE_TITLE, page_location: consentSafeLocation() }); } catch (e) { /* ignore */ }
+}
 
 function consentRead() {
   try {
@@ -43,8 +72,9 @@ function consentLoadGA() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return false;
     if (window.__gaLoaded) return true;
     consentGtagStub();
+    window.gtag('set', { page_title: GA_SAFE_TITLE, page_location: consentSafeLocation() });
     window.gtag('js', new Date());
-    window.gtag('config', GA_MEASUREMENT_ID, { anonymize_ip: true });
+    window.gtag('config', GA_MEASUREMENT_ID, { anonymize_ip: true, page_title: GA_SAFE_TITLE, page_location: consentSafeLocation() });
     var s = document.createElement('script');
     s.async = true;
     s.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA_MEASUREMENT_ID;
@@ -92,8 +122,11 @@ function consentApply(choice) {
     });
   } catch (e) { /* ignore */ }
   try { window['ga-disable-' + GA_MEASUREMENT_ID] = (choice !== 'accepted'); } catch (e) { /* ignore */ }
-  if (choice === 'accepted') consentLoadGA();
-  else consentExpireGaCookies();
+  if (choice === 'accepted') {
+    consentLoadGA();
+    // An open account page drops its name from the title at once.
+    try { if (typeof routeTitleFor === 'function' && typeof accountDetailId === 'function') document.title = routeTitleFor(accountDetailId() ? {} : null); } catch (e) { /* ignore */ }
+  } else consentExpireGaCookies();
   try {
     var b = typeof document !== 'undefined' ? document.getElementById('cookie-banner') : null;
     if (b) b.hidden = true;

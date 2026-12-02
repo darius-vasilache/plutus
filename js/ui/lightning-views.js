@@ -126,8 +126,11 @@ function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallet
   section.setAttribute('data-lightning-of', acc.id);
   if (typeof lightningSectionActions === 'function') lightningSectionActions(st, acc, shell.actions);
   var walletIds = wallets.map(function (w) { return w.id; });
-  var onTxt = exactQtyHeldString(dtrades, onchainIds, 'BTC');
-  var lnTxt = exactQtyHeldString(dtrades, walletIds, 'BTC');
+  // One walk of the ledger serves every balance in this section.
+  var walk = null;
+  try { walk = exactQtyHeldMap(dtrades); } catch (eW) { walk = null; }
+  var onTxt = exactQtyHeldStringFrom(walk, onchainIds, 'BTC');
+  var lnTxt = exactQtyHeldStringFrom(walk, walletIds, 'BTC');
   var totSc = (exactScaledOf(onTxt || 0, LIGHTNING_DECIMALS) || 0n) + (exactScaledOf(lnTxt || 0, LIGHTNING_DECIMALS) || 0n);
   var split = document.createElement('p');
   split.className = 'ln-split';
@@ -188,7 +191,7 @@ function buildLightningWalletsSection(st, acc, host, dtrades, onchainIds, wallet
       if (owner) top.appendChild(lnChip(owner.name));
     }
     card.appendChild(top);
-    var balTxt = exactQtyHeldString(dtrades, w.id, 'BTC');
+    var balTxt = exactQtyHeldStringFrom(walk, w.id, 'BTC');
     var amount = lnLine('debt-position-amount', fmtSats(balTxt || 0));
     var rowsW = pfByAccount && pfByAccount[w.id];
     var row = rowsW && typeof rowsW.get === 'function' ? rowsW.get('BTC') : null;

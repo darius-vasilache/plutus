@@ -1,7 +1,10 @@
 (function (root) {
   'use strict';
 
-  var STORAGE_KEY = 'plutus.networth-history.v1';
+  // Deliberately not named STORAGE_KEY: that global holds the portfolio
+  // itself (js/data/storage.js), and code moved out of this closure would
+  // then remove the owner's ledger instead of the old chart copy.
+  var HISTORY_LS_KEY = 'plutus.networth-history.v1';
   var RANGE_STORAGE_KEY = 'plutus.networth-history-ranges.v1';
   var HISTORY_DB = 'plutus.networth-history';
   var HISTORY_STORE = 'scopes';
@@ -127,7 +130,7 @@
         saved.scopes[key] = scopeSnapshot(store.scopes[key], key);
         delete saved.scopes[key].scopeKey;
       });
-      root.localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+      root.localStorage.setItem(HISTORY_LS_KEY, JSON.stringify(saved));
       storageMessage = storageReadWarning;
       return true;
     } catch (e) {
@@ -151,7 +154,7 @@
           if (pendingStorageWrites[key] === batch[key]) delete pendingStorageWrites[key];
         });
         if (legacyStoragePending && !Object.keys(pendingStorageWrites).length) {
-          try { root.localStorage.removeItem(STORAGE_KEY); } catch (e) { /* IDB is authoritative */ }
+          try { root.localStorage.removeItem(HISTORY_LS_KEY); } catch (e) { /* IDB is authoritative */ }
           legacyStoragePending = false;
         }
         storageMessage = storageReadWarning;
@@ -192,7 +195,7 @@
           storageReadWarning = 'Saved chart range preferences could not be read.';
         }
       }
-      var raw = root.localStorage.getItem(STORAGE_KEY);
+      var raw = root.localStorage.getItem(HISTORY_LS_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && parsed.scopes && typeof parsed.scopes === 'object' && !Array.isArray(parsed.scopes)) {
@@ -253,7 +256,7 @@
             }
             storageReady = true;
             if (legacyStoragePending && !Object.keys(pendingStorageWrites).length) {
-              try { root.localStorage.removeItem(STORAGE_KEY); } catch (e) { /* IDB is authoritative */ }
+              try { root.localStorage.removeItem(HISTORY_LS_KEY); } catch (e) { /* IDB is authoritative */ }
               legacyStoragePending = false;
             }
             if (Object.keys(pendingStorageWrites).length) scheduleStorageWrite();

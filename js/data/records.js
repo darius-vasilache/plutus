@@ -260,16 +260,60 @@ function normalizeTradeForStore(t) {
   if (c.txidDupOk !== undefined && c.txidDupOk !== true) { try { delete c.txidDupOk; } catch (e) { c.txidDupOk = undefined; } }
   // Normalize only exact valid source lists. Malformed explicit lists remain
   // explicit so accounting functions fail closed rather than falling back.
-  if(c.sources!==undefined&&c.sources!==null){
-    if(c.type==='transfer'){
-      var __validSources=transferSourcesOf(c);
-      if(__validSources&&__validSources.length>1){
-        c.sources=__validSources.map(function(s){var n={accountId:s.accountId,qty:s.qtyRaw};if(s.fee>0)n.fee=s.feeRaw;return n;});
-        if(Array.isArray(c.sourceFeeAuto)&&c.sourceFeeAuto.length===__validSources.length&&c.sourceFeeAuto.every(function(v){return typeof v==='boolean';}))c.sourceFeeAuto=c.sourceFeeAuto.slice();
-        else{try{delete c.sourceFeeAuto;}catch(e){c.sourceFeeAuto=undefined;}}
-      }else if(__validSources&&__validSources.length===1){try{delete c.sources;}catch(e){c.sources=undefined;}try{delete c.sourceFeeAuto;}catch(e){c.sourceFeeAuto=undefined;}}
-      else{try{delete c.sourceFeeAuto;}catch(e){c.sourceFeeAuto=undefined;}}
-    }else{try{delete c.sources;}catch(e){c.sources=undefined;}try{delete c.sourceFeeAuto;}catch(e){c.sourceFeeAuto=undefined;}}
+  if (c.sources !== undefined && c.sources !== null) {
+    if (c.type === 'transfer') {
+      var __validSources = transferSourcesOf(c);
+      if (__validSources && __validSources.length > 1) {
+        c.sources = __validSources.map(function (s) {
+          var n = { accountId: s.accountId, qty: s.qtyRaw };
+          if (s.fee > 0) n.fee = s.feeRaw;
+          return n;
+        });
+        if (
+          Array.isArray(c.sourceFeeAuto) &&
+          c.sourceFeeAuto.length === __validSources.length &&
+          c.sourceFeeAuto.every(function (v) {
+            return typeof v === 'boolean';
+          })
+        )
+          c.sourceFeeAuto = c.sourceFeeAuto.slice();
+        else {
+          try {
+            delete c.sourceFeeAuto;
+          } catch (e) {
+            c.sourceFeeAuto = undefined;
+          }
+        }
+      } else if (__validSources && __validSources.length === 1) {
+        try {
+          delete c.sources;
+        } catch (e) {
+          c.sources = undefined;
+        }
+        try {
+          delete c.sourceFeeAuto;
+        } catch (e) {
+          c.sourceFeeAuto = undefined;
+        }
+      } else {
+        try {
+          delete c.sourceFeeAuto;
+        } catch (e) {
+          c.sourceFeeAuto = undefined;
+        }
+      }
+    } else {
+      try {
+        delete c.sources;
+      } catch (e) {
+        c.sources = undefined;
+      }
+      try {
+        delete c.sourceFeeAuto;
+      } catch (e) {
+        c.sourceFeeAuto = undefined;
+      }
+    }
   }
   // Multi-recipient transfers: normalize rows (trim labels, uppercase the
   // arrival fiat); an empty list degrades to the legacy shape. Legacy
@@ -324,6 +368,49 @@ function normalizeTradeForStore(t) {
     else { try { delete c.color; } catch (e) { c.color = undefined; } }
   }
   return c;
+}
+
+// Records are edited, deleted, linked (swaps, FIFO lots) and selected by
+// id. A record from an imported file may carry none, or a number: it gets a
+// string id derived from its own content (plus a counter for exact
+// duplicates), so every device and every reload gives it the same one
+// (random ids would make two devices disagree about the same data and sync
+// would see a conflict). Mutates the list; returns how many ids it set.
+function recordIdOk(id) {
+  return typeof id === 'string' && id.trim() !== '' && id.length <= 128;
+}
+
+function assignMissingRecordIds(trades) {
+  var list = Array.isArray(trades) ? trades : [];
+  var taken = dict();
+  var changed = 0;
+  list.forEach(function (t) { if (t && recordIdOk(t.id)) taken[t.id] = true; });
+  list.forEach(function (t) {
+    if (!t || typeof t !== 'object' || recordIdOk(t.id)) return;
+    if (typeof t.id === 'number' && isFinite(t.id) && !taken[String(t.id)]) {
+      t.id = String(t.id);
+      taken[t.id] = true;
+      changed++;
+      return;
+    }
+    var copy = {};
+    Object.keys(t).forEach(function (k) { if (k !== 'id') copy[k] = t[k]; });
+    var txt = JSON.stringify(copy);
+    var h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (var i = 0; i < txt.length; i++) {
+      var c = txt.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = Math.imul(h2 + c, 16777619) >>> 0;
+    }
+    var base = 'r' + h1.toString(36) + h2.toString(36);
+    var id = base;
+    var n = 1;
+    while (taken[id]) { n++; id = base + '-' + n; }
+    t.id = id;
+    taken[id] = true;
+    changed++;
+  });
+  return changed;
 }
 
 function isValidOverrideValue(v) {

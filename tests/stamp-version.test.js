@@ -20,8 +20,9 @@ const assetRe = /(?:src|href)="\/([^"?]+\.(?:js|css))\?v=([^"]*)"/g;
 const versions = html => new Map([...html.matchAll(assetRe)].map(m => [m[1], m[2]]));
 const unstamp = s => s.replace(/(\.(?:js|css))\?v=[A-Za-z0-9]+"/g, '$1?v=X"');
 
+const STATIC_PAGES = ['404.html', 'privacy.html', 'credits.html'];
 function copyTree(dir) {
-  for (const f of ['index.html', 'stamp-version.sh']) fs.copyFileSync(path.join(root, f), path.join(dir, f));
+  for (const f of ['index.html', 'stamp-version.sh'].concat(STATIC_PAGES)) fs.copyFileSync(path.join(root, f), path.join(dir, f));
   fs.cpSync(path.join(root, 'js'), path.join(dir, 'js'), { recursive: true });
   fs.cpSync(path.join(root, 'css'), path.join(dir, 'css'), { recursive: true });
 }
@@ -56,6 +57,14 @@ assert.ok(assets.size > 100, 'index.html references its scripts and styles with 
       assert.equal(v, stamped.get(f), f + ' keeps its URL');
     }
     assert.notEqual(again.get(target), stamped.get(target), 'the edited file gets a new URL');
+
+    // The static pages share the immutable /js/ cache: their script URLs are
+    // stamped the same way (a stale /js/pages/ file would otherwise stick).
+    for (const page of STATIC_PAGES) {
+      const pv = versions(fs.readFileSync(path.join(dir, page), 'utf8'));
+      assert.ok(pv.size >= 2, page + ' loads its consent scripts with ?v=');
+      for (const [f, v] of pv) assert.equal(v, cksum(path.join(dir, f)), page + ': ' + f + ' carries its own content checksum');
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

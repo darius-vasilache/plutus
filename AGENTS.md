@@ -37,6 +37,11 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   `saveState`); `peekState()` returns the shared validated copy for
   read-only hot paths. Both are cached on the exact stored text: never
   bypass them by parsing `localStorage` yourself.
+- Maps keyed by identifiers that come from the owner or from storage
+  (ledger codes, account and record ids, tickers) are `dict()`
+  (prototype-less, `js/core/util.js`), never `{}`, and are read as own
+  properties: a ledger code such as `constructor` or `__proto__` must read
+  as data, not as a built-in of `Object.prototype`.
 
 ## Performance — keep large ledgers snappy
 - Owners keep hundreds to thousands of records. Anything that runs per
@@ -46,11 +51,32 @@ there makes Netlify redeploy automatically (see Repositories and branches).
 - Background fills that run on every paint (FX rates, historical prices)
   must share in-flight requests and back off after a failure (see
   `fxFillRate`, `histBlocked`); user actions such as saving a record may
-  always hit the network.
+  always hit the network. Background FX (display conversions and the net
+  worth chart's daily rates) goes through `fxFillRate`: at most 6 at a
+  time, and a currency pair that fails 3 times in a row is paused as a
+  whole (a failed rate walks the whole official chain, 8 requests).
+- Background market-history requests go through `histNetFetch`
+  (`js/prices/fetch-guard.js`): at most 4 in flight, a timeout on each, and
+  a host that fails 3 times in a row (network error, 429, 5xx) is paused
+  instead of hammered. Quotes the totals need (transfers, expenses paid in
+  an asset) are filled for every record; display-only quotes (the Exec. row
+  of buys and sells) only for the records on screen. The history cache
+  never evicts a quote the open ledger needs (`histNeeded`).
 - The startup intro animates only `transform` / `opacity` (compositor
   only) and closes when both the app is ready and the intro has finished
   (`js/boot/startup-loader.js`). Don't drive it with fixed timers or
-  animate `filter`.
+  animate `filter`. It plays once per browser session; later loads in the
+  same session fade out as soon as the app is ready.
+- `sw.js` (site root) lets the installed app open offline. It caches this
+  site's own files only: never data, never another origin's response,
+  never a non-GET request. Page loads go to the network first (every app
+  route shares the cached `/`); `?v=`-stamped scripts and styles, fonts and
+  icons are cache-first; each fresh app page prunes the cached scripts and
+  styles it no longer references; a page address with a query (a drive
+  sign-in returns its code there) is never stored. `registerShellWorker`
+  (`js/app.js`) registers it after load, on https only; `netlify.toml`
+  serves it with `Cache-Control: no-cache`. Rename `SHELL_CACHE` only when
+  the cache layout itself changes.
 
 ## Repositories and branches — mandatory for every agent
 - Two repositories, one branch that matters in each:
@@ -150,9 +176,14 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   preserve their established behavior.
 - `fetchLivePrice` single-symbol behavior and `refreshAllPrices` return
   shape are established contracts — extend, don't reshape.
-- New price APIs need a `SYMBOL_MAP` entry (verified against CoinGecko),
-  a `connect-src` host in the `index.html` CSP, and a manual-override
-  fallback path.
+- New price APIs need a `SYMBOL_MAP` entry (verified against CoinGecko)
+  and a manual-override fallback path. The CSP's `connect-src` is
+  `'self' https:` (sync may target the owner's own WebDAV/S3 server), so
+  there is no host list to extend. `script-src` allows exactly two Google
+  paths (`/gtag/`, `/gsi/`); never widen it to whole hosts. Security
+  headers live in the single `/*` rule of `netlify.toml`; other rules set
+  caching only. The static pages (privacy, credits, 404) run under their
+  own CSP with no inline scripts: their code is in `js/pages/`.
 - Live crypto prices are a consensus of many venues (`js/prices/venues.js`,
   `js/prices/consensus.js`). A ticker goes into a venue's `VENUE_SYMBOLS`
   list only after that venue's market was checked against the CoinGecko

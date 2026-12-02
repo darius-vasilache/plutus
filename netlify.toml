@@ -16,47 +16,44 @@
   to = "/index.html"
   status = 200
 
+# Security headers for every response: the app shell, /account/<id>, the
+# static pages, assets and 404s alike. Each header is set in this one rule
+# only (rules below set caching alone), so no response ever carries two
+# values of the same header.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Strict-Transport-Security = "max-age=63072000; includeSubDomains"
+
 [[headers]]
   for = "/"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
-    X-Content-Type-Options = "nosniff"
-    Referrer-Policy = "strict-origin-when-cross-origin"
-    X-Frame-Options = "DENY"
-    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
 
-# /account/<id> is served by the redirect above; give those URLs the same
-# security headers as the app shell (headers match on the requested path).
+# /account/<id> is served by the redirect above (headers match on the
+# requested path).
 [[headers]]
   for = "/account/*"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
-    X-Content-Type-Options = "nosniff"
-    Referrer-Policy = "strict-origin-when-cross-origin"
-    X-Frame-Options = "DENY"
-    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
 
 [[headers]]
   for = "/account"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
-    X-Content-Type-Options = "nosniff"
-    Referrer-Policy = "strict-origin-when-cross-origin"
-    X-Frame-Options = "DENY"
-    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
 
 [[headers]]
   for = "/index.html"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
-    X-Content-Type-Options = "nosniff"
-    Referrer-Policy = "strict-origin-when-cross-origin"
-    X-Frame-Options = "DENY"
-    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
 
-# Scripts and styles: every reference in index.html carries a ?v=<checksum>
-# cache-buster stamped at deploy (stamp-version.sh), so a URL never serves
-# changed content and can be cached forever.
+# Scripts and styles: every reference in the HTML pages carries a
+# ?v=<checksum> cache-buster stamped at deploy (stamp-version.sh), so a URL
+# never serves changed content and can be cached forever.
 [[headers]]
   for = "/js/*"
   [headers.values]
@@ -66,6 +63,13 @@
   for = "/css/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
+
+# The service worker must never be served stale: browsers look for a new
+# version of it on every visit.
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
 
 [[headers]]
   for = "/manifest.json"
@@ -96,19 +100,13 @@
   for = "/privacy.html"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
-    X-Content-Type-Options = "nosniff"
-    Referrer-Policy = "strict-origin-when-cross-origin"
 
 [[headers]]
   for = "/credits.html"
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
-    X-Content-Type-Options = "nosniff"
-    Referrer-Policy = "strict-origin-when-cross-origin"
-
 
 [[headers]]
-  for = "/market-history/*"
+  for = "/404.html"
   [headers.values]
-    Cache-Control = "public, max-age=300, must-revalidate"
-    X-Content-Type-Options = "nosniff"
+    Cache-Control = "public, max-age=0, must-revalidate"

@@ -9,12 +9,16 @@
 //   finished (no fixed timer racing the animation).
 // - Last resort: if the app never reports ready, the page is uncovered
 //   shortly after the load event; it is never left covered.
+// - The full intro plays once per browser session (tab). Later loads in the
+//   same session (reloads, opening an account link) skip it and fade out as
+//   soon as the app is ready, instead of holding a ready app for ~3 seconds.
 (function () {
   'use strict';
   var INTRO_MS = 2300;        // longest intro animation (progress bar / logo)
   var HOLD_MS = 150;          // logo stays fully shown this long before the fade
   var EXIT_FALLBACK_MS = 700; // fade is 450ms; hide even if transitionend is lost
   var RECOVERY_MS = 500;      // app never reported ready by the load event
+  var SEEN_KEY = 'plutus.intro.seen';
 
   var loader = document.getElementById('app-loader');
   if (!loader) {
@@ -22,6 +26,8 @@
     return;
   }
   var reducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var introSeen = false;
+  try { introSeen = window.sessionStorage && window.sessionStorage.getItem(SEEN_KEY) === '1'; } catch (e) { introSeen = false; }
   var startedAt = Date.now();
   var finishing = false;
 
@@ -34,7 +40,8 @@
     scrollRestorationChanged = true;
   }
 
-  if (!reducedMotion) loader.classList.add('is-running');
+  if (!reducedMotion && !introSeen) loader.classList.add('is-running');
+  if (introSeen) loader.setAttribute('data-intro', 'skipped');
 
   function uncoverPage() {
     if (scrollRestorationChanged) {
@@ -50,6 +57,7 @@
     if (loader.hidden) return;
     loader.hidden = true;
     loader.setAttribute('aria-busy', 'false');
+    try { if (window.sessionStorage) window.sessionStorage.setItem(SEEN_KEY, '1'); } catch (e) { /* the intro plays again next time */ }
     uncoverPage();
   }
 
@@ -114,6 +122,7 @@
     loader.setAttribute('data-app-ready', '1');
     window.scrollTo(0, 0);
     if (reducedMotion) revealWithoutMotion();
+    else if (introSeen) fadeOut();
     else afterIntro(fadeOut);
   };
 

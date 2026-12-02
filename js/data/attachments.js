@@ -99,6 +99,36 @@ function attReleasedHashes(prevRaw, nextState) {
   var after = attHashesOfState(nextState);
   return Object.keys(before).filter(function (h) { return !after[h]; });
 }
+// True when `bytes` hash to `hash` with the scheme that made it: SHA-256
+// (64 hex digits) or the FNV pair (16 hex digits) attHashBytes falls back to
+// without WebCrypto. A hash of any other length cannot be checked and passes.
+function attHashMatches(bytes, hash) {
+  var want = String(hash || '').toLowerCase();
+  if (want.length !== 64 && want.length !== 16) return Promise.resolve(true);
+  if (want.length === 64) {
+    try {
+      if (typeof crypto !== 'undefined' && crypto.subtle && crypto.subtle.digest) {
+        return crypto.subtle.digest('SHA-256', bytes).then(function (d) {
+          var b = new Uint8Array(d);
+          var s = '';
+          for (var i = 0; i < b.length; i++) { var h = b[i].toString(16); s += (h.length < 2 ? '0' : '') + h; }
+          return s === want;
+        }, function () { return true; });
+      }
+    } catch (e) { /* cannot check here */ }
+    return Promise.resolve(true);
+  }
+  return Promise.resolve(attFnvHex(bytes) === want);
+}
+
+function attFnvHex(buf) {
+  var b = new Uint8Array(buf);
+  var h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (var i = 0; i < b.length; i++) { h1 = Math.imul(h1 ^ b[i], 16777619) >>> 0; h2 = Math.imul(h2 + b[i], 16777619) >>> 0; }
+  function p(n) { var s = n.toString(16); while (s.length < 8) s = '0' + s; return s; }
+  return (p(h1) + p(h2)).toLowerCase();
+}
+
 function attHashBytes(buf) {
   function hex(bytes) {
     var s = '';
@@ -110,11 +140,5 @@ function attHashBytes(buf) {
       return crypto.subtle.digest('SHA-256', buf).then(function (d) { return hex(new Uint8Array(d)); });
     }
   } catch (e) { /* fall through to FNV */ }
-  return Promise.resolve().then(function () {
-    var b = new Uint8Array(buf);
-    var h1 = 0x811c9dc5, h2 = 0x01000193;
-    for (var i = 0; i < b.length; i++) { h1 = Math.imul(h1 ^ b[i], 16777619) >>> 0; h2 = Math.imul(h2 + b[i], 16777619) >>> 0; }
-    function p(n) { var s = n.toString(16); while (s.length < 8) s = '0' + s; return s; }
-    return (p(h1) + p(h2)).toLowerCase();
-  });
+  return Promise.resolve().then(function () { return attFnvHex(buf); });
 }

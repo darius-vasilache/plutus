@@ -407,14 +407,16 @@ function ledgerTree(allTrades, accountId, main, labelMap) {
 // transfers stay out of the tree entirely, on every kind. A labeled transfer
 // posts -sent on the source and +received on the arrival under one code.
 function ledgerTreeMulti(allTrades, ids, main, labelMap, kinds) {
-  var labels = labelMap || {};
+  var labels = labelMap || dict();
   var inScope = dict();
   (ids || []).forEach(function (id) { if (typeof id === 'string' && id !== '') inScope[id] = true; });
   function cashScope(id) {
     if (!kinds || typeof kinds[id] !== 'string') return true;
     return isCashKind(kinds[id]);
   }
-  var own = {}; // code -> {code, amount}
+  // Keyed by ledger codes, which are free text: prototype-less, so a code
+  // named "constructor" or "toString" is an ordinary entry.
+  var own = dict(); // code -> {code, amount}
   var unassignedIncome = 0;
   var unassignedIncomeCount = 0;
   var unassignedExpense = 0;
@@ -529,7 +531,7 @@ function ledgerTreeMulti(allTrades, ids, main, labelMap, kinds) {
       codes.push(k);
     }
   });
-  var nodes = {};
+  var nodes = dict();
   codes.forEach(function (c) {
     var tradeLabel = '';
     (allTrades || []).forEach(function (t) {
@@ -540,7 +542,7 @@ function ledgerTreeMulti(allTrades, ids, main, labelMap, kinds) {
     });
     nodes[c] = {
       code: c,
-      label: tradeLabel || (labels[c] ? String(labels[c]) : c),
+      label: tradeLabel || (Object.prototype.hasOwnProperty.call(labels, c) && labels[c] ? String(labels[c]) : c),
       own: z(own[c].amount),
       count: own[c].count,
       total: 0,

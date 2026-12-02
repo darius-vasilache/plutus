@@ -3,6 +3,7 @@
 // labels), account groups (main + sub-accounts) and lookup helpers.
 
 var ACCOUNT_ID_MAX_LENGTH = 128;
+var ACCOUNT_CREATED_FALLBACK = '1970-01-01T00:00:00.000Z';
 // Account label (stored as `address`): free text, capped.
 var ACCOUNT_LABEL_MAX = 128;
 
@@ -43,9 +44,12 @@ function normalizeAccount(a, accountList) {
     kind: kd,
     // An unparsable value is replaced (the original survives in the recovery
     // copy, see accountFieldIssues) so the repaired state is clean on reload.
+    // The stand-in is fixed, never "now": a value that changed on every load
+    // changed the data's sync fingerprint too, and devices pushed it back
+    // and forth.
     createdAt: (typeof a.createdAt === 'string' && a.createdAt.trim().length > 0 && isFinite(Date.parse(a.createdAt)))
       ? a.createdAt
-      : new Date().toISOString()
+      : ACCOUNT_CREATED_FALLBACK
   };
   if (a && typeof a.address === 'string' && a.address.trim() !== '') out.address = a.address.trim().slice(0, ACCOUNT_LABEL_MAX);
   if (a && typeof a.note === 'string' && a.note.trim() !== '') out.note = a.note.trim().slice(0, 280);
@@ -164,8 +168,11 @@ function isValidLedgerLabel(v) {
   return String(v).trim().length <= 80;
 }
 
+// Code -> label, prototype-less (dict): a code may be any text, including
+// "constructor" or "__proto__", and must read as data, never as a
+// built-in of Object.prototype.
 function normalizeLedgerLabels(map) {
-  var out = {};
+  var out = dict();
   if (!map || typeof map !== 'object' || Array.isArray(map)) return out;
   Object.keys(map).forEach(function (k) {
     if (typeof k !== 'string') return;
