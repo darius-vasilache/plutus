@@ -33,7 +33,48 @@ function computePortfolio(allTrades, live, method) {
       var sc = stFor(t.accountId, sym);
       sc.custodyTouched = true;
       if (t.type === 'custody-in') sc.custodyQty += qc;
-      else sc.custodyQty = Math.max(0, sc.custodyQty - qc);
+      else {
+        sc.custodyQty = Math.max(0, sc.custodyQty - qc);
+        var custodyFee = (t.networkFee === undefined || t.networkFee === null || String(t.networkFee).trim() === '') ? 0 : Number(t.networkFee);
+        if (isFinite(custodyFee) && custodyFee > qtyEps) {
+          // Custody principal is neutral; its optional network fee is paid
+          // from owned inventory and booked like a crypto expense.
+          sc.touched = true;
+          if (isFifo) {
+            var custodyQueueQty = sc.queue.reduce(function (sum, lot) { return sum + lot.qty; }, 0);
+            var custodyFeeQty = Math.min(custodyFee, custodyQueueQty);
+            var custodyFeeLeft = custodyFeeQty;
+            while (custodyFeeLeft > qtyEps && sc.queue.length) {
+              var custodyLot = sc.queue[0];
+              var custodyTake = Math.min(custodyLot.qty, custodyFeeLeft);
+              var custodyCost = custodyTake * custodyLot.unitCost;
+              sc.lots.push({ openDate: custodyLot.date, closeDate: t.date, qty: custodyTake, proceeds: 0, cost: custodyCost, gain: -custodyCost, holdingDays: ledgerHoldingDays(custodyLot.date, t.date), accountId: t.accountId, symbol: sym, kind: 'network-fee', buyId: custodyLot.buyId || null, sellId: ledgerTradeId(t) });
+              sc.realized -= custodyCost;
+              totals.realized -= custodyCost;
+              totals.feesCryptoMain += custodyCost;
+              totals.feesCryptoQty += custodyTake;
+              custodyLot.qty -= custodyTake;
+              custodyFeeLeft -= custodyTake;
+              if (custodyLot.qty <= qtyEps) sc.queue.shift();
+            }
+            var custodyQtyLeft = 0, custodyCostLeft = 0;
+            sc.queue.forEach(function (lot) { custodyQtyLeft += lot.qty; custodyCostLeft += lot.qty * lot.unitCost; });
+            sc.qty = custodyQtyLeft;
+            sc.cost = custodyCostLeft;
+          } else if (sc.qty > qtyEps) {
+            var custodyFeeTake = Math.min(custodyFee, sc.qty);
+            var custodyAvg = avgOf(sc, sym);
+            var custodyCostAvg = custodyAvg * custodyFeeTake;
+            sc.realized -= custodyCostAvg;
+            totals.realized -= custodyCostAvg;
+            totals.feesCryptoMain += custodyCostAvg;
+            totals.feesCryptoQty += custodyFeeTake;
+            sc.cost -= custodyCostAvg;
+            sc.qty -= custodyFeeTake;
+            if (Math.abs(sc.qty) < qtyEps) { sc.qty = 0; sc.cost = 0; }
+          }
+        }
+      }
     } else if (t.type === 'buy') {
       var qb = Number(t.qty);
       if (!isFinite(qb) || qb <= 0) return;
