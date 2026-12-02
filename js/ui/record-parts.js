@@ -278,6 +278,12 @@ function openAttachmentPreview(meta) {
   if (dlEl) { dlEl.hidden = true; dlEl.onclick = null; }
   function showBlob(blob, label) {
     try {
+      // Only the allowed attachment types are ever displayed: a stored blob
+      // whose own type says otherwise (an older pull, a foreign file) is
+      // re-typed to the record's type, or to a plain download.
+      var shownMime = ATTACH_MIMES.indexOf(String(meta.mime)) !== -1 ? String(meta.mime)
+        : (label && ATTACH_MIMES.indexOf(String(label.mime)) !== -1 ? String(label.mime) : 'application/octet-stream');
+      if (!blob || blob.type !== shownMime) blob = new Blob([blob], { type: shownMime });
       var urls = window.URL || window.webkitURL;
       var url = urls.createObjectURL(blob);
       dlg.setAttribute('data-objurl', url);
@@ -293,8 +299,8 @@ function openAttachmentPreview(meta) {
           } catch (e) { /* ignore */ }
         };
       }
-      if (viewEl) {
-        var mime = (label && label.mime) || meta.mime;
+      if (viewEl && shownMime !== 'application/octet-stream') {
+        var mime = shownMime;
         if (String(mime).indexOf('image/') === 0) {
           var img = document.createElement('img');
           img.src = url; img.alt = safeDisplayName(meta.name);
