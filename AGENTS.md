@@ -57,7 +57,8 @@ there makes Netlify redeploy automatically (see Repositories and branches).
 - The startup intro animates only `transform` / `opacity` (compositor
   only) and closes when both the app is ready and the intro has finished
   (`js/boot/startup-loader.js`). Don't drive it with fixed timers or
-  animate `filter`.
+  animate `filter`. It plays once per browser session; later loads in the
+  same session fade out as soon as the app is ready.
 
 ## Repositories and branches — mandatory for every agent
 - Two repositories, one branch that matters in each:

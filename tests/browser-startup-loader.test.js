@@ -108,6 +108,29 @@ async function openPage(browser, base, opts) {
     await ctx.close();
   }
 
+  // 2b. Once per session: after the full intro, a reload in the same tab
+  //     skips it and uncovers the page as soon as the app is ready (well
+  //     before the intro's 2.3 s); a new session plays it again.
+  {
+    const { ctx, page, errors } = await openPage(browser, base, { state: heavyState(50) });
+    await page.waitForFunction(() => document.getElementById('app-loader').hidden, null, { timeout: 15000 });
+    await page.reload({ waitUntil: 'load' });
+    const quick = await page.evaluate(() => ({
+      running: document.getElementById('app-loader').classList.contains('is-running'),
+      mode: document.getElementById('app-loader').getAttribute('data-intro')
+    }));
+    assert.deepEqual(quick, { running: false, mode: 'skipped' }, 'no intro on a reload in the same session');
+    await page.waitForFunction(() => document.getElementById('app-loader').hidden, null, { timeout: 5000 });
+    const hiddenAt = await page.evaluate(() => window.__loaderLog.hiddenAt);
+    assert.ok(hiddenAt > 0 && hiddenAt < 2000, 'uncovered without waiting for an intro (' + Math.round(hiddenAt) + ' ms)');
+    assert.equal(await page.evaluate(() => uiBooted), true);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+    const fresh = await openPage(browser, base, { state: heavyState(10) });
+    assert.equal(await fresh.page.evaluate(() => document.getElementById('app-loader').classList.contains('is-running')), true, 'a new session plays the intro');
+    await fresh.ctx.close();
+  }
+
   // 3. Reduced motion: no intro, revealed after load.
   {
     const { ctx, page, errors } = await openPage(browser, base, { reducedMotion: true });
