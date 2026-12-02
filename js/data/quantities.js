@@ -385,9 +385,16 @@ function exactQtyHeldMap(allTrades) {
 // Null when nothing is tracked (the caller falls back to its own render).
 function exactQtyHeldString(allTrades, accountId, symbol) {
   try {
+    return exactQtyHeldStringFrom(exactQtyHeldMap(allTrades), accountId, symbol);
+  } catch (e) { return null; }
+}
+
+// The same answer from a walk already made (exactQtyHeldMap): a view that
+// needs several balances of one ledger walks it once.
+function exactQtyHeldStringFrom(w, accountId, symbol) {
+  try {
     var sym = String(symbol || '').trim().toUpperCase();
-    if (!sym) return null;
-    var w = exactQtyHeldMap(allTrades);
+    if (!sym || !w || !w.db) return null;
     var d = (w.decimals.get(sym) !== undefined) ? w.decimals.get(sym) : qtyDecimals(sym);
     var total = 0n;
     var matchAccts = (accountId === null || accountId === undefined) ? null : (Array.isArray(accountId) ? accountId.map(String) : [String(accountId)]);
@@ -487,6 +494,7 @@ function btcToSatsText(raw) {
   return exactToStringTrim(msat, 3);
 }
 var satsIntFmt = null;
+var satsDecimalSep = null; // the locale's decimal separator, read once
 // BTC as display sats: "12,345 sats", "12,345.678 sats" (msat digits only
 // when present, trimmed). `bare` drops the unit. '—' for garbage.
 function fmtSats(raw, bare) {
@@ -503,11 +511,14 @@ function fmtSats(raw, bare) {
     if (!satsIntFmt) satsIntFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
     intTxt = satsIntFmt.format(whole);
   } catch (e) { intTxt = whole.toString(); }
-  var dec = '.';
-  try {
-    var parts = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1 }).formatToParts(1.5);
-    for (var i = 0; i < parts.length; i++) if (parts[i].type === 'decimal') dec = parts[i].value;
-  } catch (e2) { dec = '.'; }
+  if (satsDecimalSep === null) {
+    satsDecimalSep = '.';
+    try {
+      var parts = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1 }).formatToParts(1.5);
+      for (var i = 0; i < parts.length; i++) if (parts[i].type === 'decimal') satsDecimalSep = parts[i].value;
+    } catch (e2) { satsDecimalSep = '.'; }
+  }
+  var dec = satsDecimalSep;
   var out = (neg && a !== 0n ? '-' : '') + intTxt + (frac ? dec + frac : '');
   return bare ? out : out + ' sats';
 }
