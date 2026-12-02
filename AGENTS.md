@@ -37,6 +37,11 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   `saveState`); `peekState()` returns the shared validated copy for
   read-only hot paths. Both are cached on the exact stored text: never
   bypass them by parsing `localStorage` yourself.
+- Maps keyed by identifiers that come from the owner or from storage
+  (ledger codes, account and record ids, tickers) are `dict()`
+  (prototype-less, `js/core/util.js`), never `{}`, and are read as own
+  properties: a ledger code such as `constructor` or `__proto__` must read
+  as data, not as a built-in of `Object.prototype`.
 
 ## Performance — keep large ledgers snappy
 - Owners keep hundreds to thousands of records. Anything that runs per
