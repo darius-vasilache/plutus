@@ -59,6 +59,14 @@ const state = JSON.stringify({
     return page;
   }
   const listed = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#account-detail .trade-block')).map(b => b.getAttribute('data-trade')));
+  // The search filters after a short debounce: wait for the expected list
+  // (up to 5 s) instead of trusting a fixed delay, which a busy machine
+  // outlasts.
+  const listedAs = async (page, expected) => {
+    const want = JSON.stringify(expected);
+    await page.waitForFunction((w) => JSON.stringify(Array.from(document.querySelectorAll('#account-detail .trade-block')).map(b => b.getAttribute('data-trade'))) === w, want, { timeout: 5000 }).catch(() => {});
+    return listed(page);
+  };
   const info = (page) => page.evaluate(() => {
     const w = document.querySelector('.trade-search');
     const box = w.querySelector('.trade-search-box').getBoundingClientRect();
@@ -90,7 +98,7 @@ const state = JSON.stringify({
 
   await page.keyboard.type('tx1011');
   await page.waitForTimeout(350);
-  assert.deepEqual(await listed(page), ['r11'], 'tx id search narrows the list');
+  assert.deepEqual(await listedAs(page, ['r11']), ['r11'], 'tx id search narrows the list');
   s = await info(page);
   assert.equal(s.focused, true, 'typing keeps focus');
   assert.equal(s.range, 'Showing 1–1 of 1');
@@ -101,13 +109,13 @@ const state = JSON.stringify({
 
   await page.fill('[data-trade-search-input]', '€1,200.50');
   await page.waitForTimeout(300);
-  assert.deepEqual(await listed(page), ['r11'], 'amount search');
+  assert.deepEqual(await listedAs(page, ['r11']), ['r11'], 'amount search');
   await page.fill('[data-trade-search-input]', 'birthday');
   await page.waitForTimeout(300);
-  assert.deepEqual(await listed(page), ['r3'], 'note search');
+  assert.deepEqual(await listedAs(page, ['r3']), ['r3'], 'note search');
   await page.fill('[data-trade-search-input]', 'nothing-like-this');
   await page.waitForTimeout(300);
-  assert.deepEqual(await listed(page), []);
+  assert.deepEqual(await listedAs(page, []), []);
   assert.equal((await info(page)).range, 'No records match this search');
 
   await page.keyboard.press('Escape');
