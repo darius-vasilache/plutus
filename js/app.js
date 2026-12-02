@@ -100,6 +100,22 @@ function init() {
   try {
     syncWatchStart();
   } catch (e) { /* the watch never breaks boot */ }
+  try { registerShellWorker(); } catch (e) { /* the app works without it, only not offline */ }
+}
+
+// The service worker (/sw.js) keeps the app's own files so an installed app
+// opens without network. Registered after the page has loaded, so it never
+// competes with the first paint, and only on https (local development, test
+// servers and file:// pages never get one).
+function registerShellWorker() {
+  if (typeof navigator === 'undefined' || !navigator.serviceWorker || typeof window === 'undefined') return false;
+  if (!window.location || window.location.protocol !== 'https:') return false;
+  function go() {
+    try { navigator.serviceWorker.register('/sw.js').then(null, function () { /* offline start stays unavailable */ }); } catch (e) { /* ignore */ }
+  }
+  if (document.readyState === 'complete') go();
+  else window.addEventListener('load', go, { once: true });
+  return true;
 }
 
 // Runs the baked-quote repair once per page load (see dropBakedExecLocks).

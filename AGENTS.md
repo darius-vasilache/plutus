@@ -59,6 +59,15 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   (`js/boot/startup-loader.js`). Don't drive it with fixed timers or
   animate `filter`. It plays once per browser session; later loads in the
   same session fade out as soon as the app is ready.
+- `sw.js` (site root) lets the installed app open offline. It caches this
+  site's own files only: never data, never another origin's response,
+  never a non-GET request. Page loads go to the network first (every app
+  route shares the cached `/`); `?v=`-stamped scripts and styles, fonts and
+  icons are cache-first; each fresh app page prunes the cached scripts and
+  styles it no longer references. `registerShellWorker` (`js/app.js`)
+  registers it after load, on https only; `netlify.toml` serves it with
+  `Cache-Control: no-cache`. Rename `SHELL_CACHE` only when the cache
+  layout itself changes.
 
 ## Repositories and branches — mandatory for every agent
 - Two repositories, one branch that matters in each:
