@@ -10,8 +10,10 @@ function startInlineRename(accId, headEl, nameEl) {
   input.setAttribute('data-rename-input', '1');
   input.value = acc.name;
   input.setAttribute('aria-label', 'New name for ' + acc.name);
-  headEl.insertBefore(input, nameEl);
-  headEl.removeChild(nameEl);
+  // The name may sit in a wrapper (the masthead's title stack): edit in place.
+  var nameParent = nameEl.parentNode || headEl;
+  nameParent.insertBefore(input, nameEl);
+  nameParent.removeChild(nameEl);
   try { input.focus(); input.select(); } catch (e) { /* ignore */ }
   var done = false;
   function commit() {

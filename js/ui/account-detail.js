@@ -176,7 +176,14 @@ function renderAccountDetail(st, id) {
   var nameEl = document.createElement('h1');
   nameEl.className = 'account-name detail-name';
   nameEl.textContent = acc.name;
-  head.appendChild(nameEl);
+  // Avatar, name and the "BTC · Crypto" line; the account color tints the
+  // whole masthead (header + figures read as one panel).
+  var ident = detailIdentity(acc, nameEl, members.length ? [members.length + (members.length === 1 ? ' sub-account' : ' sub-accounts')] : []);
+  head.appendChild(ident.el);
+  if (acc.color && isValidHexColor(acc.color)) {
+    head.setAttribute('data-colored', '1');
+    try { head.style.setProperty('--acct-color', String(acc.color).trim().toUpperCase()); } catch (eC) { /* ignore */ }
+  }
   var menu = document.createElement('details');
   menu.className = 'menu';
   var sum = document.createElement('summary');
@@ -254,8 +261,9 @@ function renderAccountDetail(st, id) {
   } catch (e) { lifetimeForRet = 0; }
   if (lifetimeForRet <= 0) lifetimeForRet = cost; // fallback to remaining (closed edge handled below)
   if (mvKnown && unKnown && lifetimeForRet > 0) ret = ((un + rz) / lifetimeForRet) * 100;
-  // Holding first, then worth, market, cost, gains: Quantity, Value,
-  // Live price, Average entry, Unrealized, Realized, Total P&L, Return.
+  // Built in this order (Quantity, Value, Live price, Average entry,
+  // Unrealized, Realized, Total P&L, Return), then grouped by role for the
+  // masthead by layoutDetailFigures (js/ui/detail-figures.js).
   // (Single ticker per account, so rows[0] is the position.)
   // A closed position states facts, not leftovers: average of nothing is
   // unknown, the notice sits above the grid (never inside it), and final
@@ -270,10 +278,11 @@ function renderAccountDetail(st, id) {
       lifetimeCost += cn.netMain + cn.feeLossMain;
     });
     if (closed && !rangeIssue) {
-      var closedFlag = document.createElement('p');
-      closedFlag.className = 'muted closed-flag';
+      // A status chip on the identity line: above the figures, never in them.
+      var closedFlag = document.createElement('span');
+      closedFlag.className = 'closed-flag';
       closedFlag.textContent = 'Closed — nothing held.';
-      host.appendChild(closedFlag);
+      ident.sub.appendChild(closedFlag);
     }
   }
   var qtyExactTxt = null;
@@ -437,6 +446,11 @@ function renderAccountDetail(st, id) {
         if (assetLedgersOn(st)) assetLedgersShown = buildAssetLedgers(st, acc, dtrades, main, host) === true;
       } catch (e) { /* Ledgers never break the detail view */ }
     }
+  }
+  // Masthead hierarchy: Value leads, P&L next, the price strip last.
+  if (!rangeIssue) {
+    try { layoutDetailFigures(stats, { live: !historicalEnd, main: main }); } catch (eF) { /* figures stay as built */ }
+    if (stats.parentNode === host && stats.previousSibling === head && stats.classList.contains('detail-figures')) head.classList.add('has-figures');
   }
   var debtSummaryForDetail = null;
   if (!historicalEnd) {
