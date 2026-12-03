@@ -16,14 +16,20 @@ function mergePositionRows(rows) {
     var m = bySym[k];
     if (!m) {
       m = bySym[k] = {
-        symbol: r.symbol, qtyHeld: 0, avgEntry: 0, livePrice: r.livePrice, marketValue: 0, unrealized: 0,
+        symbol: r.symbol, qtyHeld: 0, ownedQty: 0, custodyQty: 0, avgEntry: 0, livePrice: r.livePrice, marketValue: 0, unrealized: 0,
         realized: 0, totalPL: 0, income: 0, fees: 0, lots: [], cost: 0, mvNull: false, unNull: false
       };
       order.push(k);
     }
     var q = Number(r.qtyHeld) || 0;
+    // Funds held for others are in the balance, never in the cost basis:
+    // the average entry weighs only what is owned.
+    var cq = Math.max(0, Number(r.custodyQty) || 0);
+    var oq = (r.ownedQty !== undefined && r.ownedQty !== null) ? (Number(r.ownedQty) || 0) : q;
     m.qtyHeld += q;
-    m.cost += (Number(r.avgEntry) || 0) * q;
+    m.ownedQty += oq;
+    m.custodyQty += cq;
+    m.cost += (Number(r.avgEntry) || 0) * oq;
     if (m.livePrice === null || m.livePrice === undefined) m.livePrice = r.livePrice;
     if (r.marketValue === null) { if (q > 0) m.mvNull = true; } else m.marketValue += Number(r.marketValue) || 0;
     if (r.unrealized === null) { if (q > 0) m.unNull = true; } else m.unrealized += Number(r.unrealized) || 0;
@@ -35,7 +41,7 @@ function mergePositionRows(rows) {
   return order.map(function (k) {
     var m = bySym[k];
     var out = {
-      symbol: m.symbol, qtyHeld: m.qtyHeld, avgEntry: m.qtyHeld > 0 ? m.cost / m.qtyHeld : 0,
+      symbol: m.symbol, qtyHeld: m.qtyHeld, ownedQty: m.ownedQty, custodyQty: m.custodyQty, avgEntry: m.ownedQty > 0 ? m.cost / m.ownedQty : 0,
       livePrice: m.livePrice === undefined ? null : m.livePrice,
       marketValue: m.mvNull ? null : m.marketValue, unrealized: m.unNull ? null : m.unrealized,
       realized: m.realized, income: m.income, fees: m.fees, lots: m.lots
