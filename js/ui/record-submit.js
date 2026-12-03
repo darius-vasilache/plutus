@@ -123,6 +123,15 @@ function heldConflictMessage(conflict, draftList, state) {
   if (!conflict) return '';
   var drafts = Array.isArray(draftList) ? draftList : [draftList];
   if (drafts.indexOf(conflict.trade) !== -1) {
+    // A handover draws on two separate pools: the third-party amount on
+    // what was received for others, the optional fee on the owner's funds.
+    if (conflict.trade && conflict.trade.type === 'custody-out') {
+      var cSym = conflict.symbol || '';
+      if (String(conflict.key || '').indexOf('\u0002custody') !== -1) {
+        return 'Only ' + fmtQty(Math.max(0, conflict.available), cSym) + ' ' + cSym + ' held for others at this date can be handed over.';
+      }
+      return 'The network fee is paid from your own funds: only ' + fmtQty(Math.max(0, conflict.available), cSym) + ' ' + cSym + ' of yours is available at this date.';
+    }
     // A transfer can spend from several accounts: say which one is short.
     var multi = false;
     try { multi = !!(conflict.trade && conflict.trade.type === 'transfer' && transferSourceIds(conflict.trade).length > 1); } catch (e) { multi = false; }
@@ -366,8 +375,10 @@ function onTradeSubmit(ev) {
   var feeCurrency = currency; // one fiat per trade: fee follows Currency
   var netRaw = uiVal('t-networkfee', '');
   var networkFee = (netRaw === undefined || netRaw === null || String(netRaw).trim() === '') ? 0 : Number(netRaw);
-  var custodyFeeRaw = uiVal('t-custodyfee', '').trim();
-  var custodyFee = (custodyFeeRaw === '') ? 0 : Number(custodyFee);
+  // Only a handover carries this fee: a stale value in the hidden field
+  // must never block (or leak into) any other record type.
+  var custodyFeeRaw = rawSide === 'custody-out' ? String(uiVal('t-custodyfee', '') || '').trim() : '';
+  var custodyFee = (custodyFeeRaw === '') ? 0 : Number(custodyFeeRaw);
   // Recipients: one transaction, N outputs. The tx fee is sent − received
   // (computed); optional per-row fees attribute part of it. A lone
   // cross-fiat cash row carries the converted arrival instead of a fee.
@@ -555,7 +566,7 @@ function onTradeSubmit(ev) {
   if (!isFinite(networkFee) || networkFee < 0) { tradeFormError('Transfer fees must be >= 0.'); return; }
   if (!isFinite(custodyFee) || custodyFee < 0) { tradeFormError('Network fee must be >= 0.'); return; }
   if (qtyOverPrecise(qtyRaw, symbol, acc)) { tradeFormError(qtyPrecisionError(symbol, acc)); return; }
-  if (side === 'custody-out' && qtyOverPrecise(custodyFeeRaw, symbol, acc)) { tradeFormError(qtyPrecisionError(symbol, acc)); return; }
+  if (side === 'custody-out' && custodyFeeRaw !== '' && qtyOverPrecise(custodyFeeRaw, symbol, acc)) { tradeFormError(qtyPrecisionError(symbol, acc)); return; }
   var qty = (side === 'expense' && String(qtyRaw).trim() === '') ? null : exactQtyValue(qtyRaw, symbol);
   var qtyChk = Number(qty);
   var total = (String(totalRaw).trim() === '') ? (side === 'buy' || side === 'sell' ? NaN : 0) : Number(totalRaw);
@@ -569,7 +580,7 @@ function onTradeSubmit(ev) {
   }
   if (side === 'custody-in' || side === 'custody-out') {
     if (!isFinite(qtyChk) || qtyChk <= 0) { tradeFormError('Quantity must be > 0.'); return; }
-    networkFee = side === 'custody-out' ? exactQtyValue(custodyFeeRaw, symbol) : 0;
+    networkFee = (side === 'custody-out' && custodyFeeRaw !== '') ? exactQtyValue(custodyFeeRaw, symbol) : 0;
     fee = 0; total = 0; currency = String(main).toUpperCase(); feeCurrency = currency;
   }
   if (side === 'transfer') {
