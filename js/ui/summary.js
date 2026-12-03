@@ -213,6 +213,23 @@ function currentLentOutValuation(accounts, main, prices, asOf) {
   return out;
 }
 
+// Funds held for others (third-party custody) across position rows, at
+// the live price, in the main currency. `has` is false when nothing is
+// held; an unknown price leaves the value unknown (null), never 0.
+function summaryHeldForOthers(rows) {
+  var out = { has: false, complete: true, value: 0 };
+  (rows || []).forEach(function (r) {
+    var q = Math.max(0, Number(r && r.custodyQty) || 0);
+    if (!(q > ledgerQtyEpsilon(r.symbol))) return;
+    out.has = true;
+    var px = Number(r.livePrice);
+    if (r.livePrice === null || r.livePrice === undefined || !isFinite(px) || px <= 0) out.complete = false;
+    else out.value += q * px;
+  });
+  if (!out.complete) out.value = null;
+  return out;
+}
+
 // Net reported balances of a scope for a total: rewards minus debt, or null
 // when any of them has no known value yet. `has` is false when the scope
 // owns neither, so the caller's own total stands as it is.
@@ -372,9 +389,13 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
   // The hero leads with the Available balance: net worth (mv) minus what is
   // lent out, which is still yours but not under your control. Net worth
   // sits right under it; without lendings the two are equal.
+  // Funds held for others (third-party custody) work the other way: they
+  // sit in your wallets, so the Available balance holds them, but they are
+  // not yours, so net worth never does.
+  var held = summaryHeldForOthers(rows);
   var lentKnown = !lentSummary.hasLent || lentSummary.complete;
-  var availKnown = mvKnown && lentKnown;
-  var avail = availKnown ? mv - (lentSummary.hasLent ? lentSummary.value : 0) : null;
+  var availKnown = mvKnown && lentKnown && (!held.has || held.complete);
+  var avail = availKnown ? mv - (lentSummary.hasLent ? lentSummary.value : 0) + (held.has ? held.value : 0) : null;
   var hv = document.getElementById('hero-value');
   var hvn = null;
   try { hvn = document.getElementById('hero-value-num'); } catch (e0) { hvn = null; }
@@ -416,11 +437,13 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
     }
     var hnwNote = document.getElementById('hero-networth-note');
     if (hnwNote) {
-      // The line stays reserved (fixed layout); it only shows with lendings.
-      hnwNote.classList.toggle('is-empty', !lentSummary.hasLent);
-      hnwNote.textContent = lentSummary.hasLent
-        ? 'incl. ' + (lentSummary.complete ? fmtMoney(lentSummary.value, main) : '—') + ' lent out'
-        : '';
+      // The line stays reserved (fixed layout); it only shows with lendings
+      // or funds held for others, the two gaps between it and Available.
+      var noteParts = [];
+      if (lentSummary.hasLent) noteParts.push('incl. ' + (lentSummary.complete ? fmtMoney(lentSummary.value, main) : '—') + ' lent out');
+      if (held.has) noteParts.push('excl. ' + (held.complete ? fmtMoney(held.value, main) : '—') + ' held for others');
+      hnwNote.classList.toggle('is-empty', !noteParts.length);
+      hnwNote.textContent = noteParts.join(' · ');
       hnwNote.title = hnwNote.textContent;
     }
   }

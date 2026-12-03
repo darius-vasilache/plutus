@@ -92,6 +92,15 @@ const state = JSON.stringify({
   assert.match(await card('Value'), /30,000\.00/);
   assert.match(await card('Unrealized'), /10,000\.00/);
 
+  // Home: Available holds what the wallets hold (1.5 BTC = 45,000); net
+  // worth only what is owned (1 BTC = 30,000), and its note says why.
+  await page.goto(base + '/', { waitUntil: 'load' });
+  await page.waitForFunction(() => typeof uiBooted !== 'undefined' && uiBooted);
+  await page.waitForFunction(() => /30,000/.test(document.getElementById('hero-networth-value').textContent));
+  assert.match(await page.textContent('#hero-value-num'), /45,000\.00/);
+  assert.match(await page.textContent('#hero-networth-value'), /30,000\.00/);
+  assert.match(await page.textContent('#hero-networth-note'), /^excl\. €15,000\.00 held for others$/);
+
   // More than is held for others cannot be handed over.
   const tooMuch = await submit({ account: 'btc', type: 'custody-out' }, { 't-qty': '0.6', 't-date': '2025-03-01' });
   assert.match(tooMuch || '', /0\.50* BTC held for others/, 'over-handover refused: ' + tooMuch);
