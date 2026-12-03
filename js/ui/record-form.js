@@ -645,7 +645,11 @@ function openEditTrade(tradeId) {
     var tt = swapPair ? 'swap' : (TRADE_TYPES.indexOf(tr.type) !== -1 ? tr.type : 'buy');
     // Legacy buy/sell/swap on cash stays editable: ensure the full type
     // list exists before selecting (cash-new mode filters it).
-    if ((tt === 'buy' || tt === 'sell' || tt === 'swap') && sideSel.options && sideSel.options.length !== 6) {
+    // Any type the current list lacks (custody records after a cash
+    // account was shown, for one) also needs the full list back.
+    var ttListed = false;
+    try { ttListed = Array.prototype.some.call(sideSel.options || [], function (o) { return o.value === tt; }); } catch (e) { ttListed = false; }
+    if (!ttListed) {
       var fullE = ['buy', 'sell', 'transfer', 'income', 'expense', 'custody-in', 'custody-out', 'swap'];
       var fullLE = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', 'custody-in': 'Third-party funds received', 'custody-out': 'Third-party funds handed over', swap: 'Swap (coin → coin)' };
       sideSel.innerHTML = '';
