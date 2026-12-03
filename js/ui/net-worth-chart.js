@@ -510,6 +510,7 @@
       var below = root.innerHeight - rect.bottom - 12;
       var opensUp = below < fieldset.scrollHeight && above > below;
       datePicker.classList.toggle('opens-up', opensUp);
+      datePicker.classList.toggle('aligns-end', rect.left + fieldset.offsetWidth > root.innerWidth - 12);
       fieldset.style.maxHeight = Math.max(120, opensUp ? above : below) + 'px';
     }
 
