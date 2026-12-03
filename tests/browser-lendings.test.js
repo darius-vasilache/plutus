@@ -72,6 +72,7 @@ const state = JSON.stringify({
   const card = (label) => page.$eval('.detail-stats .card[data-label="' + label + '"] .card-value', el => el.textContent);
   assert.match(await card('Balance'), /^4,000(\.00)? EUR$/, 'the Balance card shows what is in the bank: 5,000 - 1,000 lent');
   assert.match(await card('Value'), /4,000\.00/);
+  assert.equal(await page.$eval('.detail-stats .card[data-label="Balance"]', el => el.hidden), true, 'a balance in the display fiat is the Value: shown once');
 
   // Partial repayment: 50 interest (income record) + 250 principal (no record).
   await page.click('.stake-rewards-section summary');

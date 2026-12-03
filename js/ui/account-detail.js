@@ -449,7 +449,7 @@ function renderAccountDetail(st, id) {
   }
   // Masthead hierarchy: Value leads, P&L next, the price strip last.
   if (!rangeIssue) {
-    try { layoutDetailFigures(stats, { live: !historicalEnd }); } catch (eF) { /* figures stay as built */ }
+    try { layoutDetailFigures(stats, { live: !historicalEnd, main: main }); } catch (eF) { /* figures stay as built */ }
     if (stats.parentNode === host && stats.previousSibling === head && stats.classList.contains('detail-figures')) head.classList.add('has-figures');
   }
   var debtSummaryForDetail = null;

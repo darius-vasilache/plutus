@@ -75,6 +75,7 @@ function detailFigureRole(label) {
 }
 
 // opts.live: the price card quotes a live market (not a past range end).
+// opts.main: the display currency (a fiat balance in it is not repeated).
 function layoutDetailFigures(stats, opts) {
   if (!stats || !stats.children) return;
   opts = opts || {};
@@ -101,6 +102,19 @@ function layoutDetailFigures(stats, opts) {
     var v = c.querySelector('.card-value');
     var cls = v && v.hasAttribute('data-value') ? plClass(v.getAttribute('data-value')) : '';
     if (cls) v.classList.add(cls);
+  });
+  // A fiat balance in the display currency is the Value itself: show the
+  // number once. It stays in the DOM (hidden), so it still reads as data;
+  // a balance in another fiat (EUR shown in RON) keeps its own line.
+  var mainCode = String(opts.main || '').trim().toUpperCase();
+  by.holding.forEach(function (c) {
+    if (c.getAttribute('data-label') !== 'Balance' || !mainCode) return;
+    var v = c.querySelector('.card-value');
+    var txt = v ? String(v.textContent || '').trim() : '';
+    if (v && v.hasAttribute('data-value') && txt.slice(-(mainCode.length + 1)) === ' ' + mainCode) {
+      c.hidden = true;
+      c.classList.add('df-same-currency');
+    }
   });
   by.market.forEach(function (c) {
     var label = c.getAttribute('data-label') || '';
