@@ -117,9 +117,21 @@ function lightningSplit(total, weights, unit) {
 // Exact BTC deltas of one record per account (msat BigInt), without the
 // engines' clamping: every source is seeded with a huge balance first, so
 // the walk shows what the record itself moves.
-function lightningTradeDeltas(t) {
+function lightningTradeDeltas(t, ownedOnly) {
   var out = new Map();
   if (!t || ledgerSym(t) !== 'BTC' || typeof t.accountId !== 'string' || t.accountId === '') return out;
+  // Third-party custody moves the wallet balance by its principal (and a
+  // handover by its owner-paid fee too). The principal is never the
+  // owner's to spend: ownedOnly leaves it out (what can be sent).
+  if (t.type === 'custody-in' || t.type === 'custody-out') {
+    var cq = exactScaledOf(t.qty, LIGHTNING_DECIMALS);
+    if (cq === null || cq <= 0n) return out;
+    var cf = t.type === 'custody-out' ? exactScaledOf(t.networkFee || 0, LIGHTNING_DECIMALS) : 0n;
+    if (cf === null || cf < 0n) cf = 0n;
+    var cd = ownedOnly ? -cf : (t.type === 'custody-in' ? cq : -(cq + cf));
+    if (cd !== 0n) out.set(t.accountId, cd);
+    return out;
+  }
   var srcIds = t.type === 'transfer' ? transferSourceIds(t) : [t.accountId];
   if (!srcIds.length) srcIds = [t.accountId];
   var seeds = srcIds.map(function (id) {
@@ -184,7 +196,7 @@ function lightningAvailableAt(trades, accountId, date, skip) {
   for (var i = 0; i < list.length; i++) {
     var t = list[i];
     if (date && String(t.date || '') > date && low === null) low = bal;
-    bal += lightningTradeDeltas(t).get(accountId) || 0n;
+    bal += lightningTradeDeltas(t, true).get(accountId) || 0n;
     if (low !== null && bal < low) low = bal;
   }
   if (low === null || bal < low) low = bal;
