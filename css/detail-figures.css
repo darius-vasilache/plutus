@@ -1,0 +1,264 @@
+/* Account detail masthead: identity line + figures as one panel.
+   Sits after responsive.css and record-types.css on purpose: it restyles
+   the generic stat cards (.card, phone grid rules in responsive.css) and
+   the header meta rows only inside the account masthead.
+
+   Hierarchy (see js/ui/detail-figures.js):
+     primary  Value, large, with the holding under it
+     perf     Total P&L + Return pill, Unrealized / Realized / Income
+     market   a quiet tray: price, average entry, held for others        */
+
+/* ————— Header: avatar, name, "BTC · Crypto" ————— */
+.detail-head {
+  position: relative;
+  gap: 0.9rem 1rem;
+  padding: 1.35rem 1.6rem 1.25rem;
+}
+.detail-head::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 1.6rem;
+  right: 1.6rem;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  pointer-events: none;
+}
+/* The account color washes in from the top-left and fades out before the
+   header ends, so the joined figures below never meet a tinted edge. */
+.detail-head[data-colored="1"] {
+  background:
+    linear-gradient(180deg, transparent 0%, var(--surface) 100%),
+    linear-gradient(115deg, color-mix(in srgb, var(--acct-color) 18%, transparent), transparent 60%),
+    var(--surface);
+}
+.detail-ident {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.95rem;
+  min-width: 0;
+}
+.detail-avatar.acct-avatar {
+  width: 3rem;
+  height: 3rem;
+  font-size: 0.76rem;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.025);
+}
+.detail-head[data-colored="1"] .detail-avatar.acct-avatar {
+  background: var(--acct-color);
+  border: none;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--acct-color) 16%, transparent);
+}
+.detail-title {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.detail-title .detail-name { font-size: 1.55rem; line-height: 1.15; }
+.detail-title [data-rename-input] { min-width: 0; }
+.detail-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.45rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.detail-sub > span:first-child {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.detail-sub-sep { color: var(--muted-2); }
+.detail-sub .closed-flag {
+  margin: 0 0 0 0.3rem;
+  padding: 0.1rem 0.55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+/* Label / description: identity facts, quieter than the figures. */
+.detail-head .detail-meta-block { margin-top: 0.1rem; padding-left: calc(3rem + 0.95rem); }
+.detail-head .detail-meta-label { color: var(--muted-2); font-size: 0.62rem; letter-spacing: 0.14em; }
+.detail-head .detail-meta-val { color: var(--muted); }
+.detail-head .detail-meta-val.detail-meta-desc { color: var(--text); opacity: 0.86; }
+
+/* Header and figures join into one panel. */
+.detail-head.has-figures {
+  border-bottom: none;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-bottom: 1.2rem;
+}
+
+/* ————— Figures ————— */
+.detail-stats.detail-figures {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-areas: "primary perf" "tray tray";
+  align-items: start;
+  column-gap: 2.2rem;
+  margin: 1rem 0 0.25rem;
+  padding: 1.4rem 1.6rem 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+}
+.detail-figures:not(.has-perf) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "primary" "tray"; }
+.detail-head.has-figures + .detail-stats.detail-figures {
+  margin-top: 0;
+  border-top: none;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  /* Inset hairline between identity and figures. */
+  background:
+    linear-gradient(var(--border), var(--border)) top center / calc(100% - 3.2rem) 1px no-repeat,
+    var(--surface);
+}
+
+/* Cards lose their grid-cell chrome here (desktop and phone grid rules). */
+.detail-stats.detail-figures .card {
+  padding: 0;
+  border: 0;
+  gap: 0.3rem;
+  min-width: 0;
+  background: none;
+}
+.detail-stats.detail-figures .card-label {
+  color: var(--muted-2);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+.detail-stats.detail-figures .card-value { font-size: 1.02rem; letter-spacing: -0.015em; }
+
+/* Primary: the headline value, the holding under it. */
+.df-primary { grid-area: primary; display: grid; gap: 0.4rem; min-width: 0; }
+.detail-stats.detail-figures .df-hero { gap: 0.4rem; }
+.detail-stats.detail-figures .df-hero .card-value {
+  font-size: clamp(2.2rem, 4.4vw, 3.05rem);
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  line-height: 1.04;
+}
+/* The holding needs no caption ("0.75 BTC" says what it is); the label
+   stays for screen readers, like the Return pill's. */
+.detail-stats.detail-figures .df-holding .card-label,
+.detail-stats.detail-figures .df-return .card-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.detail-stats.detail-figures .df-holding .card-value {
+  color: var(--muted);
+  font-size: 1.4rem;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+/* Performance: P&L leads, the parts sit under a hairline. */
+.df-perf {
+  grid-area: perf;
+  display: grid;
+  gap: 0.95rem;
+  min-width: 0;
+  padding-left: 2.2rem;
+  border-left: 1px solid var(--border);
+}
+.df-pl-row { display: flex; align-items: flex-end; gap: 0.5rem 0.8rem; min-width: 0; }
+.detail-stats.detail-figures .df-pl { flex: 0 1 auto; gap: 0.4rem; }
+.detail-stats.detail-figures .df-pl .card-value { font-size: 1.6rem; letter-spacing: -0.03em; line-height: 1.1; }
+/* Return: a pill beside the P&L; its caption is for screen readers. */
+.detail-stats.detail-figures .df-return { flex: 0 0 auto; margin-bottom: 0.2rem; }
+.detail-stats.detail-figures .df-return .card-value {
+  padding: 0.22rem 0.65rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.detail-stats.detail-figures .df-return .card-value.gain { background: var(--gain-bg); border-color: var(--gain-line); }
+.detail-stats.detail-figures .df-return .card-value.loss { background: var(--loss-bg); border-color: var(--loss-line); }
+.detail-stats.detail-figures .df-return .card-value.gain::before { content: "▲\00a0+"; }
+.detail-stats.detail-figures .df-return .card-value.loss::before { content: "▼\00a0"; }
+.df-parts {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1.2rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+}
+
+/* Market tray: context figures, set apart from what the position is worth. */
+.df-tray {
+  grid-area: tray;
+  display: grid;
+  grid-template-columns: repeat(var(--df-market-n, 2), minmax(0, 1fr));
+  margin-top: 1.4rem;
+  padding: 0.85rem 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.detail-stats.detail-figures .df-tray .card {
+  padding: 0 1.15rem;
+  border-left: 1px solid var(--border);
+}
+.detail-stats.detail-figures .df-tray .card:first-child { border-left: none; }
+.detail-stats.detail-figures .df-tray .card-label { display: inline-flex; align-items: center; gap: 0.45rem; }
+/* A live quote says so: a small steady dot (opacity pulse only). */
+.detail-stats.detail-figures .df-is-live .card-label::before {
+  content: "";
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-bg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .detail-stats.detail-figures .df-is-live .card-label::before { animation: df-live 2.4s ease-in-out infinite; }
+  @keyframes df-live { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+}
+/* ————— Phones: one column, the tray as a 2-up grid ————— */
+@media (max-width: 720px) {
+  .detail-head { padding: 1.1rem 1rem 1rem; }
+  .detail-head::before { left: 1rem; right: 1rem; }
+  .detail-head .detail-meta-block { padding-left: 0; }
+  .detail-avatar.acct-avatar { width: 2.6rem; height: 2.6rem; font-size: 0.7rem; }
+  .detail-title .detail-name { font-size: 1.3rem; }
+  .detail-head.has-figures { padding-bottom: 1rem; }
+  .detail-stats.detail-figures,
+  .detail-figures:not(.has-perf) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "primary" "perf" "tray";
+    padding: 1.15rem 1rem 1rem;
+  }
+  .detail-head.has-figures + .detail-stats.detail-figures { background-size: calc(100% - 2rem) 1px, auto; }
+  .detail-stats.detail-figures .df-hero .card-value { font-size: clamp(1.9rem, 9vw, 2.4rem); }
+  .detail-stats.detail-figures .df-holding .card-value { font-size: 1.2rem; }
+  .df-perf { padding: 1rem 0 0; margin-top: 1.1rem; border-left: none; border-top: 1px solid var(--border); gap: 0.85rem; }
+  .detail-stats.detail-figures .df-pl .card-value { font-size: 1.35rem; }
+  .df-parts { gap: 0.75rem; padding-top: 0; border-top: none; }
+  .detail-stats.detail-figures .df-part .card-value { font-size: 0.95rem; }
+  .df-tray { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 0.85rem; margin-top: 1.1rem; padding: 0.8rem 0; }
+  .detail-stats.detail-figures .df-tray .card { padding: 0 0.9rem; }
+  .detail-stats.detail-figures .df-tray .card:nth-child(odd) { border-left: none; }
+  .detail-stats.detail-figures .df-tray .card:nth-child(n + 3) { padding-top: 0.85rem; border-top: 1px solid var(--border); }
+  .detail-stats.detail-figures .df-tray .card:nth-child(odd):last-child { grid-column: 1 / -1; }
+}
