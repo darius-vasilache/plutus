@@ -59,7 +59,8 @@ async function run() {
 
   // A custody handover fee is paid from owned inventory, not from custody.
   const ownBuy = { id: 'own-buy', type: 'buy', symbol: 'BTC', qty: '0.10000000', total: 1000, currency: 'EUR', fee: 0, date: '2024-01-01', accountId: 'wallet' };
-  const feeHandover = Object.assign({}, handover, { id: 'fee-handover', date: '2024-01-04', networkFee: '0.00100000' });
+  // Hands over everything held for others (1.25), so only own funds remain.
+  const feeHandover = Object.assign({}, handover, { id: 'fee-handover', qty: '1.25000000', date: '2024-01-04', networkFee: '0.00100000' });
   assert.ok(C.isValidImportTrade(feeHandover, ['wallet']));
   assert.equal(C.timelineOutflowShortfalls([ownBuy, receipt, feeHandover]).length, 0);
   assert.equal(C.timelineOutflowShortfalls([receipt, feeHandover]).length, 1, 'fee cannot be taken from custody funds');
@@ -77,6 +78,32 @@ async function run() {
   assert.equal(fifoFeePosition.qtyHeld, 0.099);
   assert.equal(fifoFeePosition.realized, -10);
   assert.equal(fifoFeePortfolio.totals.feesCryptoQty, 0.001);
+  // A partial handover keeps the rest in the wallet quantity, not owned.
+  const partFee = Object.assign({}, feeHandover, { qty: '0.25000000' });
+  assert.equal(C.exactQtyHeldString([ownBuy, receipt, partFee], 'wallet', 'BTC'), '1.09900000');
+  const partPos = C.computePortfolio([ownBuy, receipt, partFee], {}, 'average').byAccount.wallet.get('BTC');
+  assert.equal(partPos.ownedQty, 0.099);
+  assert.equal(partPos.custodyQty, 1);
+
+  // Lightning balance walk: the principal moves the balance, but only the
+  // owner-paid fee touches what can be sent (channel funding, payments).
+  const inD = C.lightningTradeDeltas(receipt).get('wallet');
+  assert.equal(inD, C.exactScaledOf('1.25', C.LIGHTNING_DECIMALS));
+  assert.equal(C.lightningTradeDeltas(receipt, true).get('wallet'), undefined);
+  assert.equal(C.lightningTradeDeltas(feeHandover).get('wallet'), -C.exactScaledOf('1.251', C.LIGHTNING_DECIMALS));
+  assert.equal(C.lightningTradeDeltas(feeHandover, true).get('wallet'), -C.exactScaledOf('0.001', C.LIGHTNING_DECIMALS));
+  assert.equal(C.lightningBalanceAt([receipt, feeHandover, ownBuy], 'wallet', null), C.exactScaledOf('0.099', C.LIGHTNING_DECIMALS));
+  assert.equal(C.lightningAvailableAt([ownBuy, receipt], 'wallet', '2024-01-03'), C.exactScaledOf('0.1', C.LIGHTNING_DECIMALS), 'held funds cannot be sent');
+
+  // On-chain + Lightning merge: average entry weighs owned coins only.
+  const merged = C.mergePositionRows([
+    { symbol: 'BTC', qtyHeld: 1.5, ownedQty: 1, custodyQty: 0.5, avgEntry: 20000, livePrice: 30000, marketValue: 30000, unrealized: 10000, realized: 0, income: 0, fees: 0, lots: [] },
+    { symbol: 'BTC', qtyHeld: 1, ownedQty: 1, custodyQty: 0, avgEntry: 40000, livePrice: 30000, marketValue: 30000, unrealized: -10000, realized: 0, income: 0, fees: 0, lots: [] }
+  ])[0];
+  assert.equal(merged.qtyHeld, 2.5);
+  assert.equal(merged.ownedQty, 2);
+  assert.equal(merged.custodyQty, 0.5);
+  assert.equal(merged.avgEntry, 30000);
   console.log('Third-party custody accounting tests passed.');
 }
 run().catch(err => { console.error(err); process.exitCode = 1; });
