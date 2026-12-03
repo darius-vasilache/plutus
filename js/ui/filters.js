@@ -143,6 +143,8 @@ function tradeTypeLabel(t) {
   if (t === 'transfer') return 'Transfer';
   if (t === 'income') return 'Income';
   if (t === 'expense') return 'Expense';
+  if (t === 'custody-in') return 'Third-party receipt';
+  if (t === 'custody-out') return 'Third-party handover';
   return 'Buy';
 }
 

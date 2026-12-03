@@ -20,7 +20,7 @@ function buildTradeForm() {
   wrap.innerHTML =
     '<form id="trade-form">' +
     '<label for="t-side">Type</label>' +
-    '<select id="t-side"><option value="buy">Buy</option><option value="sell">Sell</option><option value="transfer">Transfer (self move + gas)</option><option value="income">Income (reward / airdrop)</option><option value="expense">Expense / fee</option><option value="swap">Swap (coin → coin)</option></select>' +
+    '<select id="t-side"><option value="buy">Buy</option><option value="sell">Sell</option><option value="transfer">Transfer (self move + gas)</option><option value="income">Income (reward / airdrop)</option><option value="expense">Expense / fee</option><option value="custody-in">Third-party funds received</option><option value="custody-out">Third-party funds handed over</option><option value="swap">Swap (coin → coin)</option></select>' +
     '<div id="t-account-row"><label for="t-account">Account</label>' +
     '<select id="t-account"></select></div>' +
     '<div id="t-sources-row" hidden><span class="fld-label">Spend from' + infoPill('Each source spends what it held at the record date. Fee is split evenly or attributed to any source. The total qty below stays read-only — it is the sum of the source amounts.', 't-source-hint') + '</span>' +
@@ -62,6 +62,9 @@ function buildTradeForm() {
     '</div>' +
     '<div id="t-networkfee-row" hidden><label for="t-networkfee">Transfer fees (in same asset)' + infoPill('Fee calculated automatically from the send and received inputs above.', 't-networkfee-hint') + '</label>' +
     '<input id="t-networkfee" autocomplete="off" inputmode="decimal" placeholder="e.g. 0.0005" readonly>' +
+    '</div>' +
+    '<div id="t-custodyfee-row" hidden><label for="t-custodyfee">Network fee (same asset, optional)' + infoPill('This fee is paid from your own funds, separately from the third-party amount. It reduces your owned balance and counts as a crypto expense in P&L. Leave blank if you did not pay it.', 't-custodyfee-hint') + '</label>' +
+    '<input id="t-custodyfee" autocomplete="off" inputmode="decimal" placeholder="e.g. 0.0001">' +
     '</div>' +
     '<div id="t-feefiat-row"><label for="t-fee">Fee (fiat, optional)' + infoPill('Denominated in the Currency above, like everything else on this trade. The total already includes it — the Real price is simply total ÷ qty (e.g. 50 EUR ÷ 0.00058193 BTC). Info only, zero P&L drag.') + '</label>' +
     '<input id="t-fee" autocomplete="off" inputmode="decimal" placeholder="e.g. 0">' +
@@ -254,11 +257,11 @@ function syncTradeTypeUIBase() {
     });
     sideEl.value = (want.indexOf(cur) !== -1) ? cur : 'income';
     type = sideEl.value;
-  } else if (!isCash && sideEl && sideEl.options && sideEl.options.length !== (lnTypeOk ? 7 : 6)) {
+  } else if (!isCash && sideEl && sideEl.options && sideEl.options.length !== (lnTypeOk ? 9 : 8)) {
     // Back to a non-cash account: restore the full type list (plus the
     // Lightning channel record on on-chain BTC accounts).
-    var full = ['buy', 'sell', 'transfer', 'income', 'expense', 'swap'].concat(lnTypeOk ? ['channel'] : []);
-    var fullLabels = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', swap: 'Swap (coin → coin)', channel: 'Lightning channel / routing' };
+    var full = ['buy', 'sell', 'transfer', 'income', 'expense', 'custody-in', 'custody-out', 'swap'].concat(lnTypeOk ? ['channel'] : []);
+    var fullLabels = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', 'custody-in': 'Third-party funds received', 'custody-out': 'Third-party funds handed over', swap: 'Swap (coin → coin)', channel: 'Lightning channel / routing' };
     var curF = sideEl.value;
     sideEl.innerHTML = '';
     full.forEach(function (v) {
@@ -277,6 +280,7 @@ function syncTradeTypeUIBase() {
   var isSwap = type === 'swap';
   var isIncome = type === 'income';
   var isExpense = type === 'expense';
+  var isCustody = type === 'custody-in' || type === 'custody-out';
   var isBuySell = type === 'buy' || type === 'sell';
   setHidden('t-toaccount-row', !isSwap);
   // A swap is one record in the UI: its receipt/txid are mirrored on both
@@ -300,12 +304,23 @@ function syncTradeTypeUIBase() {
     } catch (e) { /* ignore */ }
   }
   setHidden('t-networkfee-row', !(isTransfer));
+  setHidden('t-custodyfee-row', type !== 'custody-out');
   // Transfers carry no fiat of their own: the network fee IS the fee, valued
   // in fiat at the frozen historical rate. Fiat fee + total + currency stay
   // for the other types only.
   setHidden('t-feefiat-row', isTransfer);
   setHidden('t-total-row', isTransfer);
   setHidden('t-currency-row', isTransfer);
+  if (isCustody) {
+    setHidden('t-total-row', true);
+    setHidden('t-currency-row', true);
+    setHidden('t-feefiat-row', true);
+    setHidden('t-networkfee-row', true);
+    setLabel('t-qty-label', type === 'custody-in' ? 'Quantity received' : 'Quantity handed over');
+    setLabel('t-qty-hint', 'The third-party amount is tracked in the wallet balance but excluded from owned holdings, net worth and performance. Any network fee entered below is separate and paid from your own funds.');
+    var cc = document.getElementById('t-custom-ccy'); if (cc) cc.hidden = true;
+    var ccl = document.getElementById('t-custom-ccy-label'); if (ccl) ccl.hidden = true;
+  }
   if (isTransfer) {
     var custT = document.getElementById('t-custom-ccy');
     if (custT) custT.hidden = true;
@@ -352,6 +367,10 @@ function syncTradeTypeUIBase() {
     setLabel('t-qty-hint', 'Amount you received (net of any fee taken in asset).');
     setLabel('t-total-hint', 'Full amount paid, including the fee below.');
     setLabel('t-toqty-hint', '');
+  }
+  if (isCustody) {
+    setLabel('t-qty-label', type === 'custody-in' ? 'Quantity received' : 'Quantity handed over');
+    setLabel('t-qty-hint', 'The third-party amount is tracked in the wallet balance but excluded from owned holdings, net worth and performance. Any network fee entered below is separate and paid from your own funds.');
   }
   try {
     var totalPh = document.getElementById('t-total');
@@ -531,6 +550,7 @@ function resetTradeForm() {
   uiSetVal('t-note', '');
   uiSetVal('t-txid', ''); uiSetVal('t-txid-to', '');
   uiSetVal('t-networkfee', '');
+  uiSetVal('t-custodyfee', '');
   uiSetVal('t-ledger', '');
   uiSetVal('t-ledger-label', '');
   uiSetVal('t-manual-rate', '');
@@ -622,12 +642,16 @@ function openEditTrade(tradeId) {
   var sideSel = document.getElementById('t-side');
   if (sideSel) {
     sideSel.disabled = false;
-    var tt = swapPair ? 'swap' : (tr.type === 'buy' || tr.type === 'sell' || tr.type === 'transfer' || tr.type === 'income' || tr.type === 'expense' ? tr.type : 'buy');
+    var tt = swapPair ? 'swap' : (TRADE_TYPES.indexOf(tr.type) !== -1 ? tr.type : 'buy');
     // Legacy buy/sell/swap on cash stays editable: ensure the full type
     // list exists before selecting (cash-new mode filters it).
-    if ((tt === 'buy' || tt === 'sell' || tt === 'swap') && sideSel.options && sideSel.options.length !== 6) {
-      var fullE = ['buy', 'sell', 'transfer', 'income', 'expense', 'swap'];
-      var fullLE = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', swap: 'Swap (coin → coin)' };
+    // Any type the current list lacks (custody records after a cash
+    // account was shown, for one) also needs the full list back.
+    var ttListed = false;
+    try { ttListed = Array.prototype.some.call(sideSel.options || [], function (o) { return o.value === tt; }); } catch (e) { ttListed = false; }
+    if (!ttListed) {
+      var fullE = ['buy', 'sell', 'transfer', 'income', 'expense', 'custody-in', 'custody-out', 'swap'];
+      var fullLE = { buy: 'Buy', sell: 'Sell', transfer: 'Transfer (self move + gas)', income: 'Income (reward / airdrop)', expense: 'Expense / fee', 'custody-in': 'Third-party funds received', 'custody-out': 'Third-party funds handed over', swap: 'Swap (coin → coin)' };
       sideSel.innerHTML = '';
       fullE.forEach(function (v) {
         var ooe = document.createElement('option');
@@ -673,6 +697,7 @@ function openEditTrade(tradeId) {
     uiSetVal('t-txid-to', '');
   }
   uiSetVal('t-networkfee', srcTr.networkFee !== undefined && srcTr.networkFee !== null ? qtyUiText(srcTr.networkFee, String(srcTr.symbol || '').toUpperCase()) : '');
+  uiSetVal('t-custodyfee', tr.type === 'custody-out' && srcTr.networkFee !== undefined && srcTr.networkFee !== null ? qtyUiText(srcTr.networkFee, String(srcTr.symbol || '').toUpperCase()) : '');
   if (tr.type === 'transfer') {
     // Recipients replace the old single-destination inputs: stored outputs
     // repopulate row-for-row; legacy records migrate to one row on open.

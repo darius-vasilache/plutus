@@ -348,7 +348,9 @@ function renderAccountDetail(st, id) {
   var detLoading = !historicalEnd && isPriceLoading(tickSym, acc.id);
   stats.appendChild(statCard('Value', mvKnown ? fmtMoney(mv, main) : (detLoading ? PRICE_LOADING_TEXT : '—'), mvKnown ? mv : null, !mvKnown && detLoading));
   stats.appendChild(statCard(historicalEnd ? 'Price on ' + fmtDateDmy(dateFilter.to) : 'Live price', liveShow !== null ? fmtMoney(liveShow, main) : (detLoading ? PRICE_LOADING_TEXT : '—'), liveShow, liveShow === null && detLoading));
-  stats.appendChild(statCard('Average entry', (pos && !closed) ? fmtMoney(pos.avgEntry, main) : '—', (pos && !closed) ? pos.avgEntry : null));
+  // Only funds held for others (nothing owned): there is no own average.
+  var avgShown = !!(pos && !closed && pos.ownedQty !== 0);
+  stats.appendChild(statCard('Average entry', avgShown ? fmtMoney(pos.avgEntry, main) : '—', avgShown ? pos.avgEntry : null));
   stats.appendChild(statCard('Unrealized', unKnown ? fmtMoney(un, main) : (detLoading ? PRICE_LOADING_TEXT : '—'), unKnown ? un : null, !unKnown && detLoading));
   stats.appendChild(statCard('Realized', fmtMoney(rz, main), rz));
   if (pos) {
@@ -369,6 +371,16 @@ function renderAccountDetail(st, id) {
   var feesSum = 0, incomeSum = 0;
   rows.forEach(function (r) { feesSum += Number(r.fees) || 0; incomeSum += Number(r.income) || 0; });
   if (Math.abs(incomeSum) > 1e-9) stats.appendChild(statCard('Income', fmtMoney(incomeSum, main), incomeSum));
+  // Third-party funds sit in Quantity (the wallet holds them) but never in
+  // Value or P&L: say how much of the quantity is someone else's.
+  var custodySum = 0;
+  rows.forEach(function (r) { custodySum += Math.max(0, Number(r.custodyQty) || 0); });
+  if (pos && custodySum > ledgerQtyEpsilon(pos.symbol)) {
+    var custodySym = String(pos.symbol || '').toUpperCase();
+    var custodyCard = statCard('Held for others', (isLnWallet ? fmtSats(custodySum) : fmtQty(custodySum, custodySym) + ' ' + custodySym), custodySum);
+    custodyCard.title = 'Included in Quantity, excluded from Value, cost and P&L until handed over.';
+    stats.appendChild(custodyCard);
+  }
   if (rangeIssue) {
     var rangeWarning = document.createElement('p');
     rangeWarning.className = 'date-range-warning';

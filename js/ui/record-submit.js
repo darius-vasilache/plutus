@@ -123,6 +123,15 @@ function heldConflictMessage(conflict, draftList, state) {
   if (!conflict) return '';
   var drafts = Array.isArray(draftList) ? draftList : [draftList];
   if (drafts.indexOf(conflict.trade) !== -1) {
+    // A handover draws on two separate pools: the third-party amount on
+    // what was received for others, the optional fee on the owner's funds.
+    if (conflict.trade && conflict.trade.type === 'custody-out') {
+      var cSym = conflict.symbol || '';
+      if (String(conflict.key || '').indexOf('\u0002custody') !== -1) {
+        return 'Only ' + fmtQty(Math.max(0, conflict.available), cSym) + ' ' + cSym + ' held for others at this date can be handed over.';
+      }
+      return 'The network fee is paid from your own funds: only ' + fmtQty(Math.max(0, conflict.available), cSym) + ' ' + cSym + ' of yours is available at this date.';
+    }
     // A transfer can spend from several accounts: say which one is short.
     var multi = false;
     try { multi = !!(conflict.trade && conflict.trade.type === 'transfer' && transferSourceIds(conflict.trade).length > 1); } catch (e) { multi = false; }
@@ -247,7 +256,7 @@ function onTradeSubmit(ev) {
   var st0 = loadState();
   var main = st0.settings.mainCurrency;
   var rawSide = uiVal('t-side', 'buy');
-  var side = (rawSide === 'sell' || rawSide === 'transfer' || rawSide === 'income' || rawSide === 'expense' || rawSide === 'swap') ? rawSide : 'buy';
+  var side = (TRADE_TYPES.indexOf(rawSide) !== -1 || rawSide === 'swap') ? rawSide : 'buy';
   var list = Array.isArray(st0.accounts) ? st0.accounts : [];
   var acc = accountById(st0, uiVal('t-account', '')) || list[0];
   if (!acc) { tradeFormError('Create your first account to enable Add record.'); return; }
@@ -255,6 +264,10 @@ function onTradeSubmit(ev) {
   var accountId = acc.id;
   var isCashAcc = isCashKind(acc.kind);
   var isEditing = !!(editingTradeId);
+  if (isCashAcc && (side === 'custody-in' || side === 'custody-out')) {
+    tradeFormError('Third-party custody records are for asset accounts, not cash ledgers.');
+    return;
+  }
   // Cash accounts are bookkeeping ledgers: only money-movement types.
   if (isCashAcc && !isEditing && (side === 'buy' || side === 'sell' || side === 'swap')) {
     tradeFormError('Cash accounts use income, expense and transfer — buy/sell/swap are for assets.');
@@ -362,6 +375,10 @@ function onTradeSubmit(ev) {
   var feeCurrency = currency; // one fiat per trade: fee follows Currency
   var netRaw = uiVal('t-networkfee', '');
   var networkFee = (netRaw === undefined || netRaw === null || String(netRaw).trim() === '') ? 0 : Number(netRaw);
+  // Only a handover carries this fee: a stale value in the hidden field
+  // must never block (or leak into) any other record type.
+  var custodyFeeRaw = rawSide === 'custody-out' ? String(uiVal('t-custodyfee', '') || '').trim() : '';
+  var custodyFee = (custodyFeeRaw === '') ? 0 : Number(custodyFeeRaw);
   // Recipients: one transaction, N outputs. The tx fee is sent − received
   // (computed); optional per-row fees attribute part of it. A lone
   // cross-fiat cash row carries the converted arrival instead of a fee.
@@ -547,7 +564,9 @@ function onTradeSubmit(ev) {
   if (!symbol || !/^[A-Z0-9._-]{1,12}$/.test(symbol)) { tradeFormError('Account ticker looks invalid.'); return; }
   if (!isFinite(fee) || fee < 0) { tradeFormError('Fee must be >= 0.'); return; }
   if (!isFinite(networkFee) || networkFee < 0) { tradeFormError('Transfer fees must be >= 0.'); return; }
+  if (!isFinite(custodyFee) || custodyFee < 0) { tradeFormError('Network fee must be >= 0.'); return; }
   if (qtyOverPrecise(qtyRaw, symbol, acc)) { tradeFormError(qtyPrecisionError(symbol, acc)); return; }
+  if (side === 'custody-out' && custodyFeeRaw !== '' && qtyOverPrecise(custodyFeeRaw, symbol, acc)) { tradeFormError(qtyPrecisionError(symbol, acc)); return; }
   var qty = (side === 'expense' && String(qtyRaw).trim() === '') ? null : exactQtyValue(qtyRaw, symbol);
   var qtyChk = Number(qty);
   var total = (String(totalRaw).trim() === '') ? (side === 'buy' || side === 'sell' ? NaN : 0) : Number(totalRaw);
@@ -558,6 +577,11 @@ function onTradeSubmit(ev) {
     total = exactNumOrStr(exactScaledOf(qtyRaw, qtyDecimals(symbol)), qtyDecimals(symbol));
     currency = symbol;
     feeCurrency = symbol;
+  }
+  if (side === 'custody-in' || side === 'custody-out') {
+    if (!isFinite(qtyChk) || qtyChk <= 0) { tradeFormError('Quantity must be > 0.'); return; }
+    networkFee = (side === 'custody-out' && custodyFeeRaw !== '') ? exactQtyValue(custodyFeeRaw, symbol) : 0;
+    fee = 0; total = 0; currency = String(main).toUpperCase(); feeCurrency = currency;
   }
   if (side === 'transfer') {
     // Transfers carry no fiat of their own: the network fee IS the fee,
@@ -575,6 +599,9 @@ function onTradeSubmit(ev) {
     if (nfScChk === null || nfScChk < 0n || nfScChk >= sentScSave) { tradeFormError('Transfer fees must be >= 0 and < qty.'); return; }
     // Recipients were validated row-by-row above (accounts exist, tickers
     // eligible, label present, sums balance); nothing left to check here.
+  } else if (side === 'custody-in' || side === 'custody-out') {
+    if (!isFinite(qtyChk) || qtyChk <= 0) { tradeFormError('Quantity must be > 0.'); return; }
+    if (!isFinite(Number(networkFee)) || Number(networkFee) < 0) { tradeFormError('Network fee must be >= 0.'); return; }
   } else if (side === 'income') {
     if (!isFinite(qtyChk) || qtyChk <= 0) { tradeFormError('Quantity must be > 0.'); return; }
     // Cash derives from the account fiat alone (total/currency rows hide):
@@ -615,8 +642,8 @@ function onTradeSubmit(ev) {
     accountId: accountId,
     date: date
   };
+  if (side === 'transfer' || (side === 'custody-out' && Number(networkFee) > 0)) heldDraft.networkFee = networkFee;
   if (side === 'transfer') {
-    heldDraft.networkFee = networkFee;
     if (transferSourcesBuilt) heldDraft.sources = transferSourcesBuilt;
     var heldOuts = buildTransferOutputs(transferRowsBuilt, symbol);
     if (heldOuts.length) {
@@ -692,7 +719,7 @@ function onTradeSubmit(ev) {
       // Transfers freeze it too: it values the network fee in fiat at the
       // tx-date rate (Fee in fiat rate). Other rows carry no execLock.
       var needRefreeze = false;
-      if (side === 'buy' || side === 'sell' || side === 'transfer' || isCryptoQtyExpense(trade)) {
+      if (side === 'buy' || side === 'sell' || side === 'transfer' || (side === 'custody-out' && Number(networkFee) > 0) || isCryptoQtyExpense(trade)) {
         if (manualPrice !== null) {
           // Manual quote follows the trade's Currency field (like total and
           // fee), never the header display fiat — display converts it.
@@ -714,8 +741,8 @@ function onTradeSubmit(ev) {
       } else {
         try { delete trade.execLock; } catch (e) { /* ignore */ }
       }
+      if (side === 'transfer' || (side === 'custody-out' && Number(networkFee) > 0)) trade.networkFee = networkFee;
       if (side === 'transfer') {
-        trade.networkFee = networkFee;
         if (transferSourcesBuilt) trade.sources = transferSourcesBuilt;
         if (transferSourceAutoBuilt) trade.sourceFeeAuto = transferSourceAutoBuilt.slice();
         var outsEdit = buildTransferOutputs(transferRowsBuilt, symbol);
@@ -805,8 +832,8 @@ function onTradeSubmit(ev) {
       if (pendingAttachResolved) trade.attachment = pendingAttachResolved;
       else { try { delete trade.attachment; } catch (e) { trade.attachment = undefined; } }
     }
+    if (side === 'transfer' || (side === 'custody-out' && Number(networkFee) > 0)) trade.networkFee = networkFee;
     if (side === 'transfer') {
-      trade.networkFee = networkFee;
       if (transferSourcesBuilt) trade.sources = transferSourcesBuilt;
       if (transferSourceAutoBuilt) trade.sourceFeeAuto = transferSourceAutoBuilt.slice();
       var outsNew = buildTransferOutputs(transferRowsBuilt, symbol);
@@ -837,7 +864,7 @@ function onTradeSubmit(ev) {
       trade.fromFxLock = srcFiatLockForTrade;
       if (!isCrossFiat) trade.toFxLock = srcFiatLockForTrade;
     }
-    if (side === 'buy' || side === 'sell' || side === 'transfer' || isCryptoQtyExpense(trade)) {
+    if (side === 'buy' || side === 'sell' || side === 'transfer' || (side === 'custody-out' && Number(networkFee) > 0) || isCryptoQtyExpense(trade)) {
       if (manualPrice !== null) {
         // Same rule as the edit path: the manual quote follows the trade's
         // Currency field, never the header display fiat.
@@ -864,7 +891,7 @@ function onTradeSubmit(ev) {
     learnLedgerLabel(st, trade);
     txidDupApply(st, [trade], txDup);
     if (!saveStateGuarded(st)) { tradeFormError('Storage unavailable — trade was not saved.'); lockSubmit(false, 'Add record'); return; }
-    if ((side === 'buy' || side === 'sell' || side === 'transfer' || isCryptoQtyExpense(trade)) && manualPrice === null) {
+    if ((side === 'buy' || side === 'sell' || side === 'transfer' || (side === 'custody-out' && Number(networkFee) > 0) || isCryptoQtyExpense(trade)) && manualPrice === null) {
       // No manual quote: freeze the reference exec price in the background.
       // Saving never waits on it; failure just leaves the legacy async path.
       try { freezeExecLock(trade.id, symbol, date, mainU, (acc && acc.kind) || undefined); } catch (e) { /* ignore */ }
@@ -875,6 +902,7 @@ function onTradeSubmit(ev) {
     uiSetVal('t-note', '');
     uiSetVal('t-txid', ''); uiSetVal('t-txid-to', '');
     uiSetVal('t-networkfee', '');
+    uiSetVal('t-custodyfee', '');
     uiSetVal('t-manual-rate', '');
     uiSetVal('t-manual-price', '');
     attReset(null);

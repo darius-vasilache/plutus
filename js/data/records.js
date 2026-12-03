@@ -2,7 +2,7 @@
 // Records (trades): types, field validators, import validation and the
 // normalized stored shape. Price override values are validated here too.
 
-var TRADE_TYPES = ['buy', 'sell', 'transfer', 'income', 'expense'];
+var TRADE_TYPES = ['buy', 'sell', 'transfer', 'income', 'expense', 'custody-in', 'custody-out'];
 // UI-only type list: swaps are stored as two linked buy/sell legs, but the
 // record list and its filter must present them as one Swap type.
 var TRADE_UI_TYPES = TRADE_TYPES.concat(['swap']);
@@ -167,6 +167,16 @@ function isValidImportTrade(t, accountIds, accounts) {
       if (hasTo && t.accountId === t.toAccountId) return false;
       if (hasTo && sourceIds.indexOf(String(t.toAccountId).trim()) !== -1) return false;
     }
+    }
+    return true;
+  }
+  if (t.type === 'custody-in' || t.type === 'custody-out') {
+    if (typeof t.qty !== 'number' && typeof t.qty !== 'string') return false;
+    var cq = Number(t.qty);
+    if (!isFinite(cq) || cq <= 0) return false;
+    if (t.type === 'custody-in' && Number(t.networkFee || 0) > 0) return false;
+    if (accountIds !== undefined) {
+      if (!Array.isArray(accountIds) || typeof t.accountId !== 'string' || accountIds.indexOf(t.accountId) === -1) return false;
     }
     return true;
   }

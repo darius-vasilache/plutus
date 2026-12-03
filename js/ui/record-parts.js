@@ -59,6 +59,8 @@ function tradeTypeMeta(type) {
   if (type === 'swap') return { label: 'Swap', cls: 'side-swap' };
   if (type === 'sell') return { label: 'Sell', cls: 'side-sell' };
   if (type === 'transfer') return { label: 'Transfer', cls: 'side-transfer' };
+  if (type === 'custody-in') return { label: 'Custody in', cls: 'side-income' };
+  if (type === 'custody-out') return { label: 'Custody out', cls: 'side-transfer' };
   if (type === 'income') return { label: 'Income', cls: 'side-income' };
   if (type === 'expense') return { label: 'Expense', cls: 'side-expense' };
   return { label: 'Buy', cls: 'side-buy' };

@@ -227,6 +227,7 @@ function exactSatUnit(sym, d, t, legs) {
 // timelineHeldKey-shaped (accountId \u0001 SYMBOL).
 function exactQtyHeldMap(allTrades) {
   var db = new Map();
+  var custodyDb = new Map(); // custody quantities are part of display balance, never spendable owned inventory
   var decs = new Map();
   function getDec(sym) {
     var d = decs.get(sym);
@@ -239,7 +240,7 @@ function exactQtyHeldMap(allTrades) {
     var v = get(key) + sc;
     db.set(key, v);
   }
-  function held(key) { var v = get(key); return v > 0n ? v : 0n; }
+  function held(key) { var v = get(key) - (custodyDb.get(key) || 0n); return v > 0n ? v : 0n; }
   var list = ledgerSortByDate(allTrades || []);
   for (var wi = 0; wi < list.length; wi++) {
     var t = list[wi];
@@ -249,6 +250,27 @@ function exactQtyHeldMap(allTrades) {
     var key = timelineHeldKey(t.accountId, sym);
     var d = getDec(sym);
     var sc = exactScaledOf(t.qty, d);
+    if (t.type === 'custody-in' || t.type === 'custody-out') {
+      var custodyHeld = custodyDb.get(key) || 0n;
+      if (sc !== null && sc > 0n) {
+        if (t.type === 'custody-in') {
+          add(key, sym, sc);
+          custodyDb.set(key, custodyHeld + sc);
+        } else {
+          var custodyTake = sc < custodyHeld ? sc : custodyHeld;
+          add(key, sym, -custodyTake);
+          custodyDb.set(key, custodyHeld - custodyTake);
+          // The handover fee is a separate outflow from owned inventory.
+          var custodyFeeSc = exactScaledOf(t.networkFee, d);
+          if (custodyFeeSc !== null && custodyFeeSc > 0n) {
+            var ownedAvailable = held(key);
+            var ownedFeeTake = custodyFeeSc < ownedAvailable ? custodyFeeSc : ownedAvailable;
+            if (ownedFeeTake > 0n) add(key, sym, -ownedFeeTake);
+          }
+        }
+      }
+      continue;
+    }
     if (t.type === 'buy' || t.type === 'income') {
       if (sc !== null && sc > 0n) add(key, sym, sc);
       continue;

@@ -1059,7 +1059,7 @@ function addLightningWallet(parentId) {
 // `value` is wrapped (getter: sats text -> exact BTC text; setter: BTC ->
 // sats text), so the form logic, previews and validation run unchanged.
 var lnSatsOn = false;
-var LN_SATS_INPUT_IDS = ['t-qty', 't-selfrecv', 't-networkfee'];
+var LN_SATS_INPUT_IDS = ['t-qty', 't-selfrecv', 't-networkfee', 't-custodyfee'];
 var lnNativeValue = null;
 
 // Exact decimal shifts, no float: '1234.567' sats <-> '0.00001234567' BTC.
