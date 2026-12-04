@@ -38,13 +38,20 @@
   #account-detail .section-head.trades-head .section-title { flex: 0 0 auto; }
   .section-actions { flex-wrap: wrap; }
   .section-actions button { flex: 1 1 auto; min-height: 2.75rem; }
-  .account-card { flex-wrap: nowrap; align-items: center; gap: 0.7rem; padding: 0.7rem 0.8rem; min-height: 4.2rem; }
-  .acct-avatar { width: 2.6rem; height: 2.6rem; }
-  .acct-mid { gap: 0.05rem; }
+  .account-card { flex-wrap: nowrap; align-items: center; gap: 0.65rem; padding: 0.75rem 0.85rem 0.75rem 0.3rem; min-height: 4.5rem; }
+  .account-card::after { display: none; }
+  .drag-handle { width: 1.3rem; padding: 0.82rem 0.25rem; }
+  .acct-avatar { width: 2.5rem; height: 2.5rem; font-size: 0.62rem; }
+  .acct-mid { gap: 0.15rem; }
   .account-name { font-size: 0.95rem; }
-  .acct-figs { align-items: flex-end; text-align: right; flex-shrink: 0; max-width: 42%; }
-  .acct-value { font-size: 0.95rem; }
-  .acct-pl { font-size: 0.78rem; }
+  .acct-hold { font-size: 0.74rem; }
+  /* The weight column is a wide-screen extra: the ring covers it here. */
+  .acct-weight { display: none; }
+  .acct-figs { flex: 0 1 auto; align-items: flex-end; text-align: right; max-width: 52%; }
+  .acct-value { font-size: 0.98rem; }
+  .acct-pl { font-size: 0.76rem; }
+  .acct-pl-line { gap: 0.35rem; }
+  .acct-ret { padding: 0.06rem 0.36rem; font-size: 0.66rem; }
   .pager { gap: 0.45rem; flex-wrap: wrap; justify-content: center; }
   .page-btn { flex: 0 0 auto; min-width: 2.75rem; min-height: 2.75rem; }
   .trade-bottom-bar { flex-wrap: wrap; }
@@ -246,7 +253,7 @@
   .set-tabs button { scroll-snap-align: start; flex: 0 0 auto; min-height: 2.75rem; }
   .set-panels { overflow-y: auto; min-height: 0; }
   dialog { width: 100vw; max-width: 100vw; margin-bottom: 0; border-radius: 20px 20px 0 0; }
-  .acct-figs { max-width: 46%; }
+  .acct-figs { max-width: 56%; }
   .sync-btns button { flex: 1 1 100%; min-height: 3rem; }
 }
 
@@ -259,6 +266,8 @@
   .tick { gap: 0.3rem; }
   .tick-val { min-width: 0; }
   .card-value { font-size: 0.98rem; }
+  /* The P&L amount needs the room more than the return pill. */
+  .acct-ret { display: none; }
   .trade-block .stat-row { flex-basis: 100%; }
   .swatches { grid-template-columns: 1fr; }
 }

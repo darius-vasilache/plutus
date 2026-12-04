@@ -258,6 +258,21 @@ function wireHeroAlloc(host) {
   }
 }
 
+// Home account cards wear their asset's ring color, so a card, its legend
+// row and its segment read as one. A color the owner picked for that very
+// account stays on its card.
+function paintAccountTones(items, colors) {
+  var bySym = dict();
+  (items || []).forEach(function (it, i) { if (it && colors[i]) bySym[String(it.symbol).toUpperCase()] = colors[i]; });
+  var host = document.getElementById('accounts');
+  if (!host || !host.querySelectorAll) return;
+  Array.prototype.forEach.call(host.querySelectorAll('.account-card[data-ticker]'), function (card) {
+    if (card.getAttribute('data-colored') === '1') return;
+    var sym = card.getAttribute('data-ticker');
+    if (Object.prototype.hasOwnProperty.call(bySym, sym)) card.style.setProperty('--acct-tone', bySym[sym]);
+  });
+}
+
 function renderHeroAlloc(st) {
   var host = document.getElementById('hero-alloc');
   if (!host) return;
@@ -275,6 +290,7 @@ function renderHeroAlloc(st) {
   wireHeroAlloc(host);
   // Segment colors follow the accounts (see js/ui/asset-colors.js).
   var colors = resolveAllocColors(al.items);
+  paintAccountTones(al.items, colors);
   // Text first, ring last: legend sits left, circle pins to the very right.
   var leg = document.createElement('ul');
   leg.className = 'hero-alloc-legend';
