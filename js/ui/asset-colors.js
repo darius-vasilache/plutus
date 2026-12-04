@@ -201,3 +201,19 @@ function resolveAllocColors(items) {
   }
   return out;
 }
+
+// One account's own tone (account cards: avatar tint, weight bar): the
+// owner's color, else the same automatic choice the ring makes for an asset
+// held by this account alone. The ring then repaints uncolored cards with
+// its exact segment color (paintAccountTones), so a nudged color still
+// matches the legend.
+function accountAutoTone(acc) {
+  if (!acc) return allocHashColor('?');
+  if (acc.color && allocNormHex(acc.color)) return allocVisible(acc.color);
+  var tk = String(acc.ticker || '').trim().toUpperCase();
+  var own = Object.prototype.hasOwnProperty.call(ALLOC_TICKER_COLORS, tk) ? ALLOC_TICKER_COLORS[tk] : null;
+  return allocNameColor(acc.name) ||
+    own ||
+    allocNameColor(acc.name, ALLOC_GENERIC_NAME_COLORS) ||
+    allocHashColor(acc.name || tk);
+}
