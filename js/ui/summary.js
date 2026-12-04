@@ -74,6 +74,58 @@ function fitHeroValue() {
   } catch (e) { /* ignore */ }
 }
 
+// Accounts the home totals cover while the asset filter is on: the visible
+// accounts plus everything that folds into them (group members, Lightning
+// wallets). null when no filter is set: every record counts, as always.
+function summaryFilterScope(st, visibleAccounts) {
+  var filter = null;
+  try { filter = selectedTickers(st); } catch (e) { filter = null; }
+  if (filter === null) return null;
+  var included = dict();
+  (visibleAccounts || []).forEach(function (account) {
+    if (!account || !account.id) return;
+    included[account.id] = true;
+    foldMembers(st, account.id).forEach(function (member) {
+      if (member && member.id) included[member.id] = true;
+    });
+  });
+  return included;
+}
+
+// Native holdings of a scope, per asset: the exact sum of every row's
+// Quantity (what the wallets hold, third-party funds included, as on each
+// account) plus cash balances in their own fiat. `cash` is a list of
+// { ticker, native }. Exact on each asset's grid, so summing never adds
+// float dust. Ordered by ticker; `tickers` (the filter) always shows, even
+// at zero, so a filtered asset that was sold out reads 0, not nothing.
+function summaryNativeHoldings(rows, cash, tickers) {
+  var sums = dict();
+  function add(symbol, qty) {
+    var sym = String(symbol || '').trim().toUpperCase();
+    if (!sym) return;
+    var dec = qtyDecimals(sym);
+    var sc = exactScaledOf(qty, dec);
+    if (sc === null) return;
+    sums[sym] = (Object.prototype.hasOwnProperty.call(sums, sym) ? sums[sym] : 0n) + sc;
+  }
+  (rows || []).forEach(function (row) {
+    if (!row || !(Number(row.qtyHeld) > 0)) return;
+    add(row.symbol, row.qtyHeld);
+  });
+  (cash || []).forEach(function (c) {
+    if (c && isFinite(Number(c.native))) add(c.ticker, Number(c.native));
+  });
+  (tickers || []).forEach(function (t) {
+    var sym = String(t || '').trim().toUpperCase();
+    if (sym && !Object.prototype.hasOwnProperty.call(sums, sym)) sums[sym] = 0n;
+  });
+  return Object.keys(sums).sort().map(function (sym) {
+    var dec = qtyDecimals(sym);
+    var qty = exactNumOrStr(sums[sym], dec);
+    return { symbol: sym, qty: qty, text: fmtQty(qty, sym) + ' ' + sym };
+  });
+}
+
 function summaryLifetimeCost(st, rows, dtrades, visibleAccounts) {
   var cashIds = cashAccountIds(st);
   var included = dict();
@@ -310,12 +362,14 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
   });
   var cashBalTotal = 0;
   var cashBalKnown = false;
+  var cashNatives = [];
   Object.keys(cashIdsS).forEach(function (aid) {
     if (!cashVisible(aid)) return;
     var hasAny = (dtrCash || []).some(function (t) { return transferInvolvesAccount(t, aid); });
     if (!hasAny) return;
     var b = cashBalance(dtrCash, aid, main);
     if (isFinite(b.main)) { cashBalTotal += b.main; cashBalKnown = true; }
+    cashNatives.push({ ticker: b.ticker || cashTickers[aid] || '', native: b.native });
   });
   if (cashBalKnown) { mv += cashBalTotal; mvKnown = true; }
   var debtAccountsForSummary = debtAccountsForScope(st, visibleAccounts || st.accounts || []);
@@ -344,11 +398,30 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
   var lifetime = 0;
   try { lifetime = summaryLifetimeCost(st, rows, dtradesOpt || convertTrades(st.trades, main), visibleAccounts || []); } catch (e) { lifetime = 0; }
   var plKnown = unKnown || hasRealized;
+  // With the asset filter on, every hero figure covers the filtered accounts
+  // only: Invested and Spent below read their records through this scope.
+  var filterScope = null;
+  try { filterScope = summaryFilterScope(st, visibleAccounts || []); } catch (e) { filterScope = null; }
+  function inFilterScope(t) {
+    return filterScope === null || !!(t && t.accountId && filterScope[t.accountId]);
+  }
   var tb = document.getElementById('tb-totals');
   if (tb) {
     var nAccts = (typeof nAcctsOpt === 'number' && isFinite(nAcctsOpt)) ? nAcctsOpt : (st.accounts || []).length;
+    var acctText = nAccts + (nAccts === 1 ? ' account' : ' accounts');
+    if (filterScope !== null) {
+      // "2 of 7 accounts": the totals are scoped, and the line says so.
+      var nAll = 0;
+      (st.accounts || []).forEach(function (a) {
+        if (!a || !a.id) return;
+        var away = false;
+        try { away = isFoldedAway(st, a.id); } catch (e) { away = false; }
+        if (!away) nAll++;
+      });
+      if (nAll > nAccts) acctText = nAccts + ' of ' + nAll + ' accounts';
+    }
     tb.textContent = anyContent
-      ? (nAccts + (nAccts === 1 ? ' account' : ' accounts') + ' · ' +
+      ? (acctText + ' · ' +
         (st.settings.costMethod === 'fifo' ? 'FIFO' : 'Average cost') + ' · in ' + main)
       : '';
   }
@@ -365,6 +438,8 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
     if (hnwEmpty) hnwEmpty.hidden = true;
     var hmEmpty = document.getElementById('hero-metrics');
     if (hmEmpty) hmEmpty.hidden = true;
+    var hhEmpty = document.getElementById('hero-holdings');
+    if (hhEmpty) hhEmpty.hidden = true;
     var p = document.createElement('p');
     p.className = 'muted';
     p.textContent = 'No trades yet — add your first trade.';
@@ -447,6 +522,28 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
       hnwNote.title = hnwNote.textContent;
     }
   }
+  // Holdings: with the asset filter on, the native amount of each filtered
+  // asset across the filtered accounts (1.25 BTC, not just its value).
+  // Hidden without a filter: the allocation ring already splits the whole.
+  var hh = document.getElementById('hero-holdings');
+  if (hh) {
+    var hhValue = document.getElementById('hero-holdings-value');
+    var holdings = [];
+    if (anyContent && filterScope !== null) {
+      try { holdings = summaryNativeHoldings(rows, cashNatives, accountTickers(visibleAccounts || [])); } catch (e) { holdings = []; }
+    }
+    hh.hidden = !holdings.length;
+    if (hhValue) {
+      var hhText = holdings.map(function (h) { return h.text; }).join(' · ');
+      hhValue.textContent = hhText;
+      hhValue.title = hhText;
+      if (hhText) hhValue.setAttribute('data-full', hhText);
+      else hhValue.removeAttribute('data-full');
+      if (holdings.length === 1 && isFinite(Number(holdings[0].qty))) hhValue.setAttribute('data-value', String(holdings[0].qty));
+      else hhValue.removeAttribute('data-value');
+      if (hhText) wireTruncTap(hhValue, 'Holdings');
+    }
+  }
   var hm = document.getElementById('hero-metrics');
   if (hm) hm.hidden = !anyContent;
   // Invested amount: lifetime gross in (every buy + valued income at its
@@ -464,6 +561,7 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
         var dtrInv = dtradesOpt || convertTrades(st.trades, main);
         dtrInv.forEach(function (t) {
           if (!t || (t.type !== 'buy' && t.type !== 'income')) return;
+          if (!inFilterScope(t)) return; // filtered home: those accounts only
           if (t.accountId && cashIdsS[t.accountId]) return; // cash is balance-only
           var q = Number(t.qty);
           if (!isFinite(q) || q <= 0) return;
@@ -500,6 +598,7 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
         } catch (e) { kindsSpent = {}; }
         dtrSpent.forEach(function (t) {
           if (!t) return;
+          if (!inFilterScope(t)) return; // filtered home: those accounts only
           if (t.accountId && cashIdsS[t.accountId]) return; // cash is balance-only
           var sn = normalizeTrade(t);
           if (t.type === 'expense' && isCryptoQtyExpense(t)) {
