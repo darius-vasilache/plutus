@@ -383,6 +383,24 @@
     }
   }
 
+  // Axis labels: compact (€74.9K) when that still tells every gridline
+  // apart, otherwise the full amount. The reading above the plot always
+  // shows the exact value.
+  function axisMoney(values, currency) {
+    for (var digits = 0; digits <= 2; digits++) {
+      var out = [];
+      try {
+        var fmt = new Intl.NumberFormat(undefined, {
+          style: 'currency', currency: currency, notation: 'compact',
+          minimumFractionDigits: digits, maximumFractionDigits: digits
+        });
+        out = values.map(function (v) { return fmt.format(Number(v)); });
+      } catch (e) { out = []; }
+      if (out.length && out.every(function (t, i) { return out.indexOf(t) === i; })) return out;
+    }
+    return values.map(function (v) { return money(v, currency); });
+  }
+
   function dateKey(timestamp) {
     var d = new Date(timestamp);
     var month = String(d.getMonth() + 1);
@@ -1169,23 +1187,32 @@
       var pathPoints = samplePoints(validPoints, minT, maxT, width);
       var path = '';
       var segmentOpen = false;
+      var firstX = null;
+      var lastX = null;
       pathPoints.forEach(function (point) {
         if (point.at < minT) return;
         var x = (point.at - minT) / (maxT - minT) * width;
         var y = height - 6 - ((Number(point.value) - minV) / (maxV - minV)) * (height - 12);
         path += (segmentOpen ? ' L ' : 'M ') + x.toFixed(2) + ' ' + y.toFixed(2);
         segmentOpen = true;
+        if (firstX === null) firstX = x;
+        lastX = x;
       });
+      var area = (path && firstX !== null && lastX > firstX)
+        ? path + ' L ' + lastX.toFixed(2) + ' ' + height + ' L ' + firstX.toFixed(2) + ' ' + height + ' Z'
+        : '';
       navigatorCache = {
         active: active,
         points: points,
         minT: minT,
         maxT: maxT,
         path: path,
+        area: area,
         onlyPoint: validPoints.length === 1 ? validPoints[0] : null
       };
     }
     if (!navigatorCache.path) return;
+    if (navigatorCache.area) svg.appendChild(svgElement('path', { d: navigatorCache.area, 'class': 'history-navigator-area' }));
     svg.appendChild(svgElement('path', { d: navigatorCache.path, 'class': 'history-navigator-line' }));
     if (navigatorCache.onlyPoint) {
       var only = navigatorCache.onlyPoint;
@@ -1199,6 +1226,9 @@
     var range = currentRange();
     var x1 = Math.max(0, Math.min(width, (range.start - minT) / (maxT - minT) * width));
     var x2 = Math.max(x1 + 1, Math.min(width, (range.end - minT) / (maxT - minT) * width));
+    // Outside the visible period the overview dims; the period stays lit.
+    if (x1 > 0) svg.appendChild(svgElement('rect', { x: 0, y: 0, width: x1, height: height, 'class': 'history-navigator-shade' }));
+    if (x2 < width) svg.appendChild(svgElement('rect', { x: x2, y: 0, width: width - x2, height: height, 'class': 'history-navigator-shade' }));
     svg.appendChild(svgElement('rect', {
       x: x1, y: 1, width: Math.max(1, x2 - x1), height: height - 2,
       'class': 'history-navigator-selection'
@@ -1290,11 +1320,14 @@
     min = min >= 0 ? Math.max(0, min - padding) : min - padding;
     max += padding;
     if (max === min) max = min + 1;
+    // Compact value labels (€74.9K) in a slim gutter: the plot keeps
+    // nearly the whole width and the line never runs under a label.
+    var gridValues = [];
+    for (var gv = 0; gv < 4; gv++) gridValues.push(max - (max - min) * gv / 3);
+    var gridText = axisMoney(gridValues, active.currency);
     var axisLongest = 0;
-    for (var al = 0; al < 4; al++) {
-      axisLongest = Math.max(axisLongest, money(max - (max - min) * al / 3, active.currency).length);
-    }
-    var left = Math.min(Math.round(width * 0.4), Math.max(56, Math.ceil(axisLongest * 6.6) + 16));
+    gridText.forEach(function (text) { axisLongest = Math.max(axisLongest, text.length); });
+    var left = Math.min(Math.round(width * 0.3), Math.max(36, Math.ceil(axisLongest * 6.3) + 14));
     svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
     lastPlotWidth = width;
     var start = validPoints[0].at;
@@ -1312,13 +1345,13 @@
     function xAt(time) { return left + ((time - start) / (end - start)) * (right - left); }
     function yAt(value) { return bottom - ((value - min) / (max - min)) * (bottom - top); }
 
+    var axisLabels = [];
     for (var grid = 0; grid < 4; grid++) {
       var gy = top + (bottom - top) * grid / 3;
-      var gv = max - (max - min) * grid / 3;
       svg.appendChild(svgElement('line', { x1: left, x2: right, y1: gy, y2: gy, 'class': 'history-grid' }));
-      var label = svgElement('text', { x: left - 10, y: gy + 4, 'text-anchor': 'end', 'class': 'history-axis-label' });
-      label.textContent = money(gv, active.currency);
-      svg.appendChild(label);
+      var label = svgElement('text', { x: 0, y: gy + 4, 'text-anchor': 'start', 'class': 'history-axis-label history-axis-value' });
+      label.textContent = gridText[grid];
+      axisLabels.push(label);
     }
 
     var pathPoints = samplePoints(validPoints, start, end, right - left);
@@ -1358,6 +1391,8 @@
         'class': 'history-single-point'
       }));
     }
+
+    axisLabels.forEach(function (label) { svg.appendChild(label); });
 
     var labelIndices = [0, Math.round((validPoints.length - 1) / 3),
       Math.round((validPoints.length - 1) * 2 / 3), validPoints.length - 1];
