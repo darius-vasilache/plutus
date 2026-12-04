@@ -645,4 +645,7 @@ function renderSummaryCards(st, rows, dtradesOpt, nAcctsOpt, visibleAccounts) {
       hp.setAttribute('data-value', String(pl));
     }
   }
+  // The available balance (null while unknown): account cards show their
+  // share of it.
+  return avail;
 }

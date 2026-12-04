@@ -5,7 +5,9 @@
 // rows come from the joint engine run (same data as the totals). scopeIds
 // widens the figures to the whole group (main first); omitted means the
 // single account. Standalone rendering is unchanged by construction.
-function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
+// shareTotal (optional): the available balance the card's weight is a
+// share of (the hero's figure, already scoped to the filtered accounts).
+function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds, shareTotal) {
   rows = rows || [];
   var scope = (scopeIds && scopeIds.length) ? scopeIds : [acc.id];
   var scopeSet = {};
@@ -26,6 +28,11 @@ function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
   avatar.className = 'acct-avatar';
   avatar.setAttribute('aria-hidden', 'true');
   avatar.textContent = String(acc.ticker || '?').substring(0, 4).toUpperCase();
+  var accTicker = String(acc.ticker || '').toUpperCase();
+  card.setAttribute('data-ticker', accTicker);
+  // Tone: the asset's color in the allocation ring (paintAccountTones
+  // repaints it with the ring's exact segment color), or the owner's pick.
+  try { card.style.setProperty('--acct-tone', accountAutoTone(acc)); } catch (e) { /* ignore */ }
   if (acc.color && isValidHexColor(acc.color)) {
     card.setAttribute('data-colored', '1');
     try {
@@ -40,10 +47,29 @@ function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
   nameEl.className = 'account-name';
   nameEl.textContent = acc.name;
   mid.appendChild(nameEl);
+  // Sub line: ticker, then what the account holds (0.35000000 BTC reads
+  // as "BTC · 0.35000000") or "Cash" for a balance ledger.
+  var subEl = document.createElement('span');
+  subEl.className = 'acct-sub';
   var tickEl = document.createElement('span');
   tickEl.className = 'account-ticker';
-  tickEl.textContent = String(acc.ticker).toUpperCase();
-  mid.appendChild(tickEl);
+  tickEl.textContent = accTicker;
+  subEl.appendChild(tickEl);
+  var holdText = '';
+  if (isCashKind(acc.kind)) {
+    holdText = 'Cash';
+  } else {
+    var held = [];
+    try { held = summaryNativeHoldings(rows, [], []); } catch (e) { held = []; }
+    held.forEach(function (h) { if (h.symbol === accTicker) holdText = fmtQty(h.qty, accTicker); });
+  }
+  if (holdText) {
+    var holdEl = document.createElement('span');
+    holdEl.className = 'acct-hold';
+    holdEl.textContent = holdText;
+    subEl.appendChild(holdEl);
+  }
+  mid.appendChild(subEl);
   card.appendChild(mid);
   // Scope figures: asset rows arrive pre-folded; cash balances sum across
   // scope cash accounts (native only when every balance shares one fiat).
@@ -157,6 +183,28 @@ function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
     if (!lentInfo.complete) valKnown = false;
     else valNum -= lentInfo.value;
   }
+  // Weight: the card's share of the available balance, as a thin bar in
+  // the asset's tone. The slot is always there (wide screens show it), so
+  // every row keeps the same columns whether or not a share is known.
+  var weight = document.createElement('span');
+  weight.className = 'acct-weight';
+  weight.setAttribute('aria-hidden', 'true');
+  var share = (valKnown && Number(shareTotal) > 0 && valNum > 0)
+    ? Math.min(100, (valNum / Number(shareTotal)) * 100) : null;
+  if (share !== null) {
+    var bar = document.createElement('span');
+    bar.className = 'acct-weight-bar';
+    var fill = document.createElement('i');
+    fill.style.width = Math.max(1.5, share).toFixed(2) + '%';
+    bar.appendChild(fill);
+    var pctEl = document.createElement('span');
+    pctEl.className = 'acct-weight-pct';
+    pctEl.textContent = (share >= 10 ? share.toFixed(1) : share.toFixed(2)) + '%';
+    weight.appendChild(pctEl);
+    weight.appendChild(bar);
+    weight.title = pctEl.textContent + ' of the available balance';
+  }
+  card.appendChild(weight);
   var figs = document.createElement('span');
   figs.className = 'acct-figs';
   var valv = document.createElement('span');
@@ -170,10 +218,24 @@ function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
   paintLoading(valv, accLoading, acc.name + ' value');
   if (cashKnown && isFinite(Number(valNum))) valv.setAttribute('data-value', String(Number(valNum)));
   var hasKnownPl = rows.some(function (r) { return r.unrealized !== null || Math.abs(r.realized || 0) > 1e-9; });
+  var retEl = null;
   if (hasKnownPl) {
     plv.className = 'acct-pl ' + plClass(pl);
-    plv.textContent = fmtMoney(pl, main);
-    if (isFinite(Number(pl))) plv.setAttribute('data-value', String(Number(pl)));
+    // Sign + magnitude (−€254.72): never a glued "▼-€254.72".
+    var plNum = Number(pl);
+    plv.textContent = (plNum > 0 ? '+' : (plNum < 0 ? '\u2212' : '')) + fmtMoney(Math.abs(plNum), main);
+    if (isFinite(plNum)) plv.setAttribute('data-value', String(plNum));
+    // Return on what went in (same definition as the summary's Return).
+    var lifetime = 0;
+    try { lifetime = summaryLifetimeCost(st, rows, dtrades || [], [acc]); } catch (e) { lifetime = 0; }
+    if (lifetime > 0 && isFinite(plNum)) {
+      var ret = (plNum / lifetime) * 100;
+      retEl = document.createElement('span');
+      retEl.className = 'acct-ret ' + plClass(Math.round(ret * 100) / 100);
+      retEl.textContent = fmtPct(Math.abs(ret));
+      retEl.setAttribute('data-value', String(ret));
+      retEl.title = 'Return ' + (ret < 0 ? '\u2212' : '') + retEl.textContent;
+    }
   } else if (cashKnown) {
     plv.className = 'acct-pl';
     var tickList = Object.keys(cashTickers);
@@ -212,7 +274,15 @@ function accountCardEl(st, acc, rows, dtrades, main, withSelect, scopeIds) {
   // placeholders ('—', 'New', the '…' loading state) never wire at all.
   if (valKnown && !valv.classList.contains('is-loading') && valv.textContent !== '—') wireTruncTap(valv, 'Account value');
   if (hasKnownPl || cashKnown) wireTruncTap(plv, 'Account P&L');
-  figs.appendChild(plv);
+  if (retEl) {
+    var plLine = document.createElement('span');
+    plLine.className = 'acct-pl-line';
+    plLine.appendChild(plv);
+    plLine.appendChild(retEl);
+    figs.appendChild(plLine);
+  } else {
+    figs.appendChild(plv);
+  }
   card.appendChild(figs);
   if (withSelect && selectionMode) {
     var cbx = document.createElement('input');
@@ -309,7 +379,7 @@ function renderAccounts(st) {
   perAcctRows.forEach(function (rows) {
     rows.forEach(function (r) { grandRows.push(r); });
   });
-  renderSummaryCards(st, grandRows, dtrades, visibleAccounts.length, visibleAccounts);
+  var availTotal = renderSummaryCards(st, grandRows, dtrades, visibleAccounts.length, visibleAccounts);
   // Paged cards, global totals: only the current page renders, while hero,
   // summary and counts always cover every visible account.
   var rowsById = {};
@@ -397,7 +467,7 @@ function renderAccounts(st) {
     return;
   }
   pageAccounts.forEach(function (acc) {
-    host.appendChild(accountCardEl(st, acc, rowsById[acc.id] || [], dtrades, main, true, [acc.id].concat(foldMembers(st, acc.id).map(function (m) { return m.id; }))));
+    host.appendChild(accountCardEl(st, acc, rowsById[acc.id] || [], dtrades, main, true, [acc.id].concat(foldMembers(st, acc.id).map(function (m) { return m.id; })), availTotal));
   });
   if (pageCount > 1) host.appendChild(buildAccountPager(pageCount, accountPage));
   restoreAccountFilterFocus();
