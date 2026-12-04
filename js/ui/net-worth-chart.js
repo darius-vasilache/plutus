@@ -1324,7 +1324,32 @@
     var pathPoints = samplePoints(validPoints, start, end, right - left);
     var d = smoothLinePath(pathPoints, xAt, yAt);
     var positive = Number(validPoints[validPoints.length - 1].value) >= Number(validPoints[0].value);
-    if (d) svg.appendChild(svgElement('path', { d: d, 'class': 'history-line ' + (positive ? 'is-positive' : 'is-negative') }));
+    var tone = positive ? 'is-positive' : 'is-negative';
+    if (d) {
+      // Soft area under the line: the line's own color fading into the
+      // panel. The area closes along the bottom edge of the plot.
+      var ends = d.match(/^M (-?[\d.]+) (-?[\d.]+)/);
+      var tail = d.match(/(-?[\d.]+) (-?[\d.]+)$/);
+      if (ends && tail) {
+        var defs = svgElement('defs', {});
+        var grad = svgElement('linearGradient', { id: 'history-area-fill', x1: 0, y1: 0, x2: 0, y2: 1, 'class': 'history-area-fill ' + tone });
+        grad.appendChild(svgElement('stop', { offset: 0, 'class': 'history-area-stop-top' }));
+        grad.appendChild(svgElement('stop', { offset: 1, 'class': 'history-area-stop-bottom' }));
+        defs.appendChild(grad);
+        svg.appendChild(defs);
+        svg.appendChild(svgElement('path', {
+          d: d + ' L ' + tail[1] + ' ' + bottom.toFixed(2) + ' L ' + ends[1] + ' ' + bottom.toFixed(2) + ' Z',
+          'class': 'history-area',
+          fill: 'url(#history-area-fill)'
+        }));
+      }
+      svg.appendChild(svgElement('path', { d: d, 'class': 'history-line ' + tone }));
+      // The newest reading: a dot with a soft halo, so "now" is easy to find.
+      if (tail && validPoints.length > 1 && !(hoverPoint && points.indexOf(hoverPoint) !== -1)) {
+        svg.appendChild(svgElement('circle', { cx: tail[1], cy: tail[2], r: 7, 'class': 'history-end-halo ' + tone }));
+        svg.appendChild(svgElement('circle', { cx: tail[1], cy: tail[2], r: 3.5, 'class': 'history-end-dot ' + tone }));
+      }
+    }
     if (validPoints.length === 1) {
       svg.appendChild(svgElement('circle', {
         cx: xAt(validPoints[0].at),
@@ -1367,7 +1392,7 @@
       var hx = xAt(hoverPoint.at);
       var hy = yAt(Number(hoverPoint.value));
       svg.appendChild(svgElement('line', { x1: hx, x2: hx, y1: top, y2: bottom, 'class': 'history-crosshair' }));
-      svg.appendChild(svgElement('circle', { cx: hx, cy: hy, r: 5, 'class': 'history-marker' }));
+      svg.appendChild(svgElement('circle', { cx: hx, cy: hy, r: 5, 'class': 'history-marker ' + tone }));
     }
     return validPoints;
   }
