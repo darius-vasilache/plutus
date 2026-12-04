@@ -96,12 +96,12 @@
 .history-load-duration { margin: 0.3rem 0 0; font-variant-numeric: tabular-nums; }
 .history-grid { stroke: rgba(255, 255, 255, 0.045); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .history-axis-label { fill: var(--muted-2); font: 500 10.5px var(--font-ui); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
-.history-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.history-line { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .history-line.is-positive { stroke: var(--green); }
 .history-line.is-negative { stroke: var(--red); }
 /* Area under the line: the line's color fading out toward the axis. */
 .history-area { stroke: none; pointer-events: none; }
-.history-area-stop-top { stop-opacity: 0.2; }
+.history-area-stop-top { stop-opacity: 0.26; }
 .history-area-stop-bottom { stop-opacity: 0; }
 .history-area-fill.is-positive stop { stop-color: var(--green); }
 .history-area-fill.is-negative stop { stop-color: var(--red); }
@@ -118,21 +118,23 @@
 .history-marker.is-negative { stroke: var(--red); }
 .history-empty { min-height: 1.2em; margin: -0.6rem 0 0.35rem; color: var(--muted); font-size: 0.78rem; text-align: center; }
 .history-navigator-wrap { position: relative; margin: 0.1rem 0 0.8rem; }
-.history-navigator { display: block; width: 100%; height: 2.4rem; overflow: visible; }
-.history-navigator-line { fill: none; stroke: var(--muted-2); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.history-navigator { display: block; width: 100%; height: 2.4rem; overflow: visible; border-radius: 8px; }
+.history-navigator-line { fill: none; stroke: var(--muted); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.history-navigator-area { fill: rgba(255, 255, 255, 0.05); stroke: none; }
+.history-navigator-shade { fill: var(--surface); opacity: 0.62; }
 .history-navigator-point { fill: var(--accent); }
 .history-navigator-selection { fill: rgba(255, 255, 255, 0.05); stroke: rgba(255, 255, 255, 0.16); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.history-navigator-handle { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.history-navigator-handle { stroke: rgba(255, 255, 255, 0.5); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .history-range-track { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .history-range-thumb {
   position: absolute;
   top: 50%;
-  width: 14px;
-  height: 26px;
-  min-width: 14px;
-  min-height: 26px;
-  max-width: 14px;
-  max-height: 26px;
+  width: 10px;
+  height: 24px;
+  min-width: 10px;
+  min-height: 24px;
+  max-width: 10px;
+  max-height: 24px;
   margin: 0;
   padding: 0;
   line-height: 1;
@@ -235,6 +237,22 @@
 .history-note { min-height: 1em; margin: 0.5rem 0 0; color: var(--muted); font-size: 0.68rem; }
 .history-retry { margin-top: 0.5rem; padding: 0.35rem 0.55rem; color: var(--text); border-color: var(--border-strong); }
 .history-retry[hidden] { display: none; }
+/* Wide screens: the period selector rides up beside the reading, top
+   right of the panel, like a chart toolbar. Narrower screens keep it
+   under the plot, where a thumb reaches it. */
+@media (min-width: 1180px) {
+  .history-head { min-height: 4.6rem; padding-right: 33rem; }
+  .history-controls {
+    position: absolute;
+    top: 1.35rem;
+    right: 1.5rem;
+    z-index: 3;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+  .history-navigator-wrap { margin-bottom: 0.4rem; }
+}
+
 /* ————— Key figures as the chart's footer —————
    Value, Unrealized, Realized and Return close the history panel: one
    surface, the figures in a tray under a hairline. #overview stays its own
