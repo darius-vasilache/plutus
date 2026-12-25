@@ -752,7 +752,8 @@ function openStoredTrade(tradeId, asCopy) {
   } catch (e) { /* ignore */ }
   uiSetVal('t-date', fmtDateDmy(srcTr.date || todayStr()));
   uiSetVal('t-fee', srcTr.fee !== undefined && srcTr.fee !== null ? String(srcTr.fee) : '');
-  uiSetVal('t-note', swapPair ? swapNoteClean(srcTr.note || (dstTr && dstTr.note)) : (tr.note || ''));
+  var noteText = swapPair ? swapNoteClean(srcTr.note || (dstTr && dstTr.note)) : (tr.note || '');
+  uiSetVal('t-note', asCopy ? duplicateNote(tr, noteText) : noteText);
   uiSetVal('t-ledger', (srcTr.ledger === undefined || srcTr.ledger === null) ? '' : String(srcTr.ledger));
   uiSetVal('t-ledger-label', (srcTr.ledgerLabel === undefined || srcTr.ledgerLabel === null) ? '' : String(srcTr.ledgerLabel));
   var srcTxText = srcTr.txid !== undefined && srcTr.txid !== null ? String(srcTr.txid) : '';

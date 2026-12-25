@@ -82,7 +82,8 @@ const state = JSON.stringify({
     assert.deepEqual(now.filter(t => known.has(t.id) && t.id !== 'hash'), before.filter(t => t.id !== 'hash'), 'stored records unchanged');
     return now.filter(t => !known.has(t.id));
   }
-  const bare = (t, drop) => { const o = Object.assign({}, t); ['id', 'createdAt', 'swapId'].concat(drop || []).forEach(k => delete o[k]); return o; };
+  const num = (id) => page.evaluate((i) => tradeDisplayId(i), id);
+  const bare = (t, drop) => { const o = Object.assign({}, t); ['id', 'createdAt', 'swapId', 'note'].concat(drop || []).forEach(k => delete o[k]); return o; };
 
   // --- Buy: right after Edit, prefilled, nothing stored until saved ---
   await openAccount('btc');
@@ -101,6 +102,16 @@ const state = JSON.stringify({
   const nums = await page.evaluate((id) => [tradeDisplayId('plain'), tradeDisplayId(id)], made[0].id);
   assert.notEqual(nums[0], nums[1], 'its own FIFO #');
   assert.equal(await page.textContent('[data-trade="' + made[0].id + '"] .trade-id'), nums[1]);
+
+  // --- The note names the original, then keeps its text; it never stacks ---
+  assert.equal(made[0].note, 'Duplicate of ' + nums[0] + ' · monthly');
+  assert.match(await page.textContent('[data-trade="' + made[0].id + '"] .note-clamp'), /^Duplicate of #[0-9A-F]{6} · monthly$/);
+  await duplicate(made[0].id);
+  assert.equal(await page.inputValue('#t-note'), 'Duplicate of ' + nums[1] + ' · monthly');
+  await page.evaluate(() => closeDialog('trade-dialog'));
+  await page.evaluate(() => openEditTrade('plain'));
+  assert.equal(await page.inputValue('#t-note'), 'monthly', 'editing adds nothing');
+  await page.evaluate(() => closeDialog('trade-dialog'));
 
   // --- The next Add record starts empty ---
   await page.evaluate(() => openPrefillTrade('btc', true));
@@ -158,6 +169,7 @@ const state = JSON.stringify({
   for (const [type, id, tx] of [['sell', 'sw1', 'out-2'], ['buy', 'sw2', 'in-2']]) {
     const m = made.find(t => t.type === type);
     assert.equal(m.txid, tx);
+    assert.equal(m.note, 'Duplicate of ' + await num('sw1'), 'no note on the original: the reference alone, on both legs');
     assert.deepEqual(bare(m, ['txid', 'execLock']), bare(before.find(t => t.id === id), ['txid', 'execLock']));
   }
 

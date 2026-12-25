@@ -20,6 +20,13 @@ function canDuplicateTrade(t, swap) {
   });
 }
 
+// Note of the copy: which record it came from (the # on that card), then the
+// original's own note. A copy of a copy names only its direct original.
+function duplicateNote(t, note) {
+  var own = String(note || '').replace(/^\s*Duplicate of #[0-9A-F]{6}(?![0-9A-Za-z])\s*(?:·\s*)?/, '').trim();
+  return 'Duplicate of ' + tradeDisplayId(t) + (own ? ' · ' + own : '');
+}
+
 function openDuplicateTrade(tradeId) { openStoredTrade(tradeId, true); }
 
 function duplicateTradeButton(t) {
