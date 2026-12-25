@@ -238,10 +238,11 @@ function fetchStooqCryptoHistory(sym, dateStr, vs) {
 // not in it; POL-USD carries on from the migration day.
 // AMP, BTRST, BNT and FET are here for the days the archive does not hold (FET's
 // start on 2023-02-20; Coinbase has it from 2021-07-27) and CoinGecko's free
-// history, one year deep, cannot reach. MOBILE-USD is delisted like MATIC-USD
-// and still serves its candles (2024-02-22 to 2025-06-26).
+// history, one year deep, cannot reach. MOBILE-USD and COVAL-USD are
+// delisted like MATIC-USD and still serve their candles (2024-02-22 to
+// 2025-06-26 and 2021-12-08 to 2024-07-19).
 var COINBASE_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'DOT', 'LTC', 'BCH', 'MATIC', 'POL', 'AMP',
-  'BTRST', 'FET', 'BNT', 'MOBILE'];
+  'BTRST', 'FET', 'BNT', 'MOBILE', 'COVAL'];
 function fetchCoinbaseHistory(sym, dateStr, vs) {
   var s = String(sym || '').trim().toUpperCase();
   var c = String(vs || '').trim().toUpperCase();

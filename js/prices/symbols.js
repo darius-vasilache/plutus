@@ -115,7 +115,8 @@ var SYMBOL_MAP = {
   AMP: 'amp-token',
   BTRST: 'braintrust',
   BNT: 'bancor',
-  MOBILE: 'helium-mobile'
+  MOBILE: 'helium-mobile',
+  COVAL: 'circuits-of-value'
 };
 
 // Migrated assets: ONE continuous asset under two tickers. Polygon swapped

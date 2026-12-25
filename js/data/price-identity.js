@@ -11,7 +11,7 @@ var QTY_NATIVE_DECIMALS = {
   DASH: 8, XTZ: 6, EOS: 4, KSM: 12, ALGO: 6, KAVA: 6, FLOW: 8, HNT: 8, SUI: 9,
   APT: 8, SEI: 6, TIA: 6, STX: 6, RUNE: 8, TAO: 9, JUP: 6, PYTH: 6, WIF: 6,
   BONK: 5, RAY: 6, ORCA: 6, AR: 12,
-  MOBILE: 6
+  MOBILE: 6, COVAL: 8
 };
 // Tickers held in stock/commodity accounts (W, OP, AR, ...) must never pick
 // up a same-named crypto's precision. Rebuilt whenever accounts load/save.

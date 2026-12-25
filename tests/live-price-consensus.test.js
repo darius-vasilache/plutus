@@ -428,6 +428,30 @@ async function main() {
     assert.equal(await past.fetchHistoricalPrice('MOBILE', '2024-03-01', 'USD', 'crypto'), 0.0038, 'a past MOBILE day is priced');
   }
 
+  // 19. COVAL (Circuits of Value, 8 decimals): only CoinGecko and DefiLlama;
+  //     Coinbase's rate is off by more than the 1% rule allows and is ignored.
+  {
+    const usd = 0.0000128;
+    const gecko = url => url.startsWith('https://api.coingecko.com/api/v3/simple/price?ids=circuits-of-value,') &&
+      ok({ 'circuits-of-value': { usd, last_updated_at: Math.floor(now() / 1000) } });
+    const llama = url => url.startsWith('https://coins.llama.fi/prices/current/coingecko:circuits-of-value,') &&
+      ok({ coins: { 'coingecko:circuits-of-value': { price: usd, timestamp: Math.floor(now() / 1000) } } });
+    const coinbase = url => url === 'https://api.coinbase.com/v2/exchange-rates?currency=USD' &&
+      ok({ data: { currency: 'USD', rates: { COVAL: String(1 / (usd * 1.06)) } } });
+    for (const [label, feed] of [['CoinGecko', gecko], ['DefiLlama', llama]]) {
+      const app = createApp(url => feed(url) || coinbase(url) || down());
+      const out = await app.refreshAllPrices(['COVAL'], 'USD', { COVAL: 'crypto' });
+      near(out.COVAL, usd, 0.001, label + ' alone prices COVAL');
+      assert.deepEqual(Array.from(app.lastPriceSources.COVAL), [label]);
+    }
+    const app = createApp(down);
+    assert.deepEqual(Array.from(app.liveVenuesFor('COVAL')).sort(), ['CoinGecko', 'DefiLlama'], 'the verified COVAL venues');
+    assert.equal(app.qtyEntryDecimals('COVAL'), 8, 'COVAL has 8 decimals');
+    const past = createApp(url => url.startsWith('https://api.exchange.coinbase.com/products/COVAL-USD/candles?') ? ok(
+      [[Date.UTC(2024, 2, 1) / 1000, 0.01, 0.02, 0.015, 0.016, 1000]]) : down());
+    assert.equal(await past.fetchHistoricalPrice('COVAL', '2024-03-01', 'USD', 'crypto'), 0.016, 'a past COVAL day is priced');
+  }
+
   clearInterval(keepAlive);
   completed = true;
   console.log('live price consensus checks passed');

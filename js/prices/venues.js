@@ -17,7 +17,8 @@
 // check. BNT is left out of Crypto.com (1.3% off) and of OKX and Gate (a few
 // hundred dollars a day, hours between trades). MOBILE (Helium Mobile) trades
 // on Solana pools only: Coinbase's retail rate still follows them (within 1%),
-// while its exchange market is delisted.
+// while its exchange market is delisted. COVAL has no verified exchange at all:
+// one Uniswap pool is left, and Coinbase's rate strays from it by up to 6%.
 
 var VENUE_TIMEOUT_MS = 8000;
 var VENUE_SNAPSHOT_TTL_MS = 20000;
