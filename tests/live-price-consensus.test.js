@@ -292,6 +292,47 @@ async function main() {
     assert.ok(app.liveVenuesFor('BTC').length >= 10, 'BTC is quoted by at least ten venues');
   }
 
+  // 14. AMP: priced by CoinGecko id and by every venue whose market was
+  //     verified, each one enough on its own; never from Gemini, whose
+  //     price step is about 2% of the price.
+  {
+    const usd = 0.000463;
+    const ampVenues = {
+      Coinbase: url => url === 'https://api.coinbase.com/v2/exchange-rates?currency=USD' &&
+        ok({ data: { currency: 'USD', rates: { AMP: String(1 / usd) } } }),
+      CoinGecko: url => url.startsWith('https://api.coingecko.com/api/v3/simple/price?ids=amp-token,') &&
+        ok({ 'amp-token': { usd, last_updated_at: Math.floor(now() / 1000) } }),
+      DefiLlama: url => url.startsWith('https://coins.llama.fi/prices/current/coingecko:amp-token,') &&
+        ok({ coins: { 'coingecko:amp-token': { price: usd, timestamp: Math.floor(now() / 1000) } } }),
+      Binance: url => url.startsWith('https://data-api.binance.vision/') && url.includes('AMPUSDT') &&
+        ok([{ symbol: 'AMPUSDT', lastPrice: String(usd), closeTime: now() }]),
+      'Coinbase Exchange': url => url === 'https://api.exchange.coinbase.com/products/AMP-USD/ticker' &&
+        ok({ price: String(usd), time: new Date().toISOString() }),
+      'Crypto.com': url => url === 'https://api.crypto.com/exchange/v1/public/get-tickers' &&
+        ok({ code: 0, result: { data: [{ i: 'AMP_USD', a: String(usd), t: now() }] } }),
+      Gate: url => url === 'https://api.gateio.ws/api/v4/spot/tickers?currency_pair=AMP_USDT' &&
+        ok([{ currency_pair: 'AMP_USDT', last: String(usd) }]),
+      Bitvavo: url => url === 'https://api.bitvavo.com/v2/ticker/price' &&
+        ok([{ market: 'AMP-EUR', price: String(usd / 1.1) }, { market: 'USDC-EUR', price: String(1 / 1.1) }])
+    };
+    const official = url => url.includes('frankfurter') && ok({ date: '2026-12-24', rate: 1 / 1.1 });
+    for (const label of Object.keys(ampVenues)) {
+      const app = createApp(url => ampVenues[label](url) || official(url) || down());
+      const out = await app.refreshAllPrices(['AMP'], 'USD', { AMP: 'crypto' });
+      near(out.AMP, usd, 0.001, label + ' alone prices AMP');
+      assert.deepEqual(Array.from(app.lastPriceSources.AMP), [label]);
+    }
+    const app = createApp(down);
+    assert.deepEqual(Array.from(app.liveVenuesFor('AMP')).sort(), Object.keys(ampVenues).sort(), 'the verified AMP venues');
+    assert.equal((await app.refreshAllPrices(['AMP'], 'USD', { AMP: 'crypto' })).AMP, null, 'unreachable stays unknown, never 0');
+
+    // A past day outside the archive reads Coinbase's candles (they go back
+    // to the listing in 2021; CoinGecko's free history stops at a year).
+    const past = createApp(url => url.startsWith('https://api.exchange.coinbase.com/products/AMP-USD/candles?') ? ok(
+      [[Date.UTC(2024, 2, 1) / 1000, 0.00487, 0.00515, 0.00494, 0.0051, 464381218]]) : down());
+    assert.equal(await past.fetchHistoricalPrice('AMP', '2024-03-01', 'USD', 'crypto'), 0.0051, 'a past AMP day is priced');
+  }
+
   clearInterval(keepAlive);
   completed = true;
   console.log('live price consensus checks passed');

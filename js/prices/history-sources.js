@@ -236,7 +236,7 @@ function fetchStooqCryptoHistory(sym, dateStr, vs) {
 // before the POL migration when the archive (which holds MATIC up to the day
 // before, corroborated by Coinbase and Bitfinex) is out of reach or a day is
 // not in it; POL-USD carries on from the migration day.
-var COINBASE_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'DOT', 'LTC', 'BCH', 'MATIC', 'POL'];
+var COINBASE_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'DOT', 'LTC', 'BCH', 'MATIC', 'POL', 'AMP'];
 function fetchCoinbaseHistory(sym, dateStr, vs) {
   var s = String(sym || '').trim().toUpperCase();
   var c = String(vs || '').trim().toUpperCase();
