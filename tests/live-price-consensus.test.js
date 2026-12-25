@@ -368,6 +368,40 @@ async function main() {
     assert.equal(await past.fetchHistoricalPrice('FET', '2022-06-01', 'USD', 'crypto'), 0.1533, 'a FET day before the archive is priced');
   }
 
+  // 17. BNT (Bancor): the same, for its seven verified venues; the thin or
+  //     deviating books (OKX, Gate, Crypto.com) are never asked.
+  {
+    const usd = 0.196;
+    const venues = {
+      Kraken: url => url.startsWith('https://api.kraken.com/0/public/Ticker') && url.includes(',BNTUSD,') &&
+        ok({ error: [], result: { BNTUSD: { c: [String(usd), '1'] } } }),
+      Coinbase: url => url === 'https://api.coinbase.com/v2/exchange-rates?currency=USD' &&
+        ok({ data: { currency: 'USD', rates: { BNT: String(1 / usd) } } }),
+      CoinGecko: url => url.startsWith('https://api.coingecko.com/api/v3/simple/price?ids=bancor,') &&
+        ok({ bancor: { usd, last_updated_at: Math.floor(now() / 1000) } }),
+      DefiLlama: url => url.startsWith('https://coins.llama.fi/prices/current/coingecko:bancor,') &&
+        ok({ coins: { 'coingecko:bancor': { price: usd, timestamp: Math.floor(now() / 1000) } } }),
+      Binance: url => url.startsWith('https://data-api.binance.vision/') && url.includes('BNTUSDT') &&
+        ok([{ symbol: 'BNTUSDT', lastPrice: String(usd), closeTime: now() }]),
+      'Coinbase Exchange': url => url === 'https://api.exchange.coinbase.com/products/BNT-USD/ticker' &&
+        ok({ price: String(usd), time: new Date().toISOString() }),
+      Bitvavo: url => url === 'https://api.bitvavo.com/v2/ticker/price' &&
+        ok([{ market: 'BNT-EUR', price: String(usd / 1.1) }, { market: 'USDC-EUR', price: String(1 / 1.1) }])
+    };
+    const official = url => url.includes('frankfurter') && ok({ date: '2026-12-24', rate: 1 / 1.1 });
+    for (const label of Object.keys(venues)) {
+      const app = createApp(url => venues[label](url) || official(url) || down());
+      const out = await app.refreshAllPrices(['BNT'], 'USD', { BNT: 'crypto' });
+      near(out.BNT, usd, 0.001, label + ' alone prices BNT');
+      assert.deepEqual(Array.from(app.lastPriceSources.BNT), [label]);
+    }
+    const app = createApp(down);
+    assert.deepEqual(Array.from(app.liveVenuesFor('BNT')).sort(), Object.keys(venues).sort(), 'the verified BNT venues');
+    const past = createApp(url => url.startsWith('https://api.exchange.coinbase.com/products/BNT-USD/candles?') ? ok(
+      [[Date.UTC(2024, 2, 1) / 1000, 0.7, 0.8, 0.75, 0.78, 1000]]) : down());
+    assert.equal(await past.fetchHistoricalPrice('BNT', '2024-03-01', 'USD', 'crypto'), 0.78, 'a past BNT day is priced');
+  }
+
   clearInterval(keepAlive);
   completed = true;
   console.log('live price consensus checks passed');

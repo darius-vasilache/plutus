@@ -236,11 +236,11 @@ function fetchStooqCryptoHistory(sym, dateStr, vs) {
 // before the POL migration when the archive (which holds MATIC up to the day
 // before, corroborated by Coinbase and Bitfinex) is out of reach or a day is
 // not in it; POL-USD carries on from the migration day.
-// AMP, BTRST and FET are here for the days the archive does not hold (FET's
+// AMP, BTRST, BNT and FET are here for the days the archive does not hold (FET's
 // start on 2023-02-20; Coinbase has it from 2021-07-27) and CoinGecko's free
 // history, one year deep, cannot reach.
 var COINBASE_SYMBOLS = ['BTC', 'ETH', 'SOL', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'DOT', 'LTC', 'BCH', 'MATIC', 'POL', 'AMP',
-  'BTRST', 'FET'];
+  'BTRST', 'FET', 'BNT'];
 function fetchCoinbaseHistory(sym, dateStr, vs) {
   var s = String(sym || '').trim().toUpperCase();
   var c = String(vs || '').trim().toUpperCase();
