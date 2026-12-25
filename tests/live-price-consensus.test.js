@@ -361,6 +361,13 @@ async function main() {
     assert.equal(await past.fetchHistoricalPrice('BTRST', '2024-03-01', 'USD', 'crypto'), 0.936, 'a past BTRST day is priced');
   }
 
+  // 16. FET's days before the archive starts (2023-02-20) come from Coinbase.
+  {
+    const past = createApp(url => url.startsWith('https://api.exchange.coinbase.com/products/FET-USD/candles?') ? ok(
+      [[Date.UTC(2022, 5, 1) / 1000, 0.15, 0.17, 0.16, 0.1533, 1000]]) : down());
+    assert.equal(await past.fetchHistoricalPrice('FET', '2022-06-01', 'USD', 'crypto'), 0.1533, 'a FET day before the archive is priced');
+  }
+
   clearInterval(keepAlive);
   completed = true;
   console.log('live price consensus checks passed');
