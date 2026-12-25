@@ -333,6 +333,34 @@ async function main() {
     assert.equal(await past.fetchHistoricalPrice('AMP', '2024-03-01', 'USD', 'crypto'), 0.0051, 'a past AMP day is priced');
   }
 
+  // 15. BTRST (Braintrust): the same, for its five verified venues.
+  {
+    const usd = 0.0419;
+    const venues = {
+      Coinbase: url => url === 'https://api.coinbase.com/v2/exchange-rates?currency=USD' &&
+        ok({ data: { currency: 'USD', rates: { BTRST: String(1 / usd) } } }),
+      CoinGecko: url => url.startsWith('https://api.coingecko.com/api/v3/simple/price?ids=braintrust,') &&
+        ok({ braintrust: { usd, last_updated_at: Math.floor(now() / 1000) } }),
+      DefiLlama: url => url.startsWith('https://coins.llama.fi/prices/current/coingecko:braintrust,') &&
+        ok({ coins: { 'coingecko:braintrust': { price: usd, timestamp: Math.floor(now() / 1000) } } }),
+      'Coinbase Exchange': url => url === 'https://api.exchange.coinbase.com/products/BTRST-USD/ticker' &&
+        ok({ price: String(usd), time: new Date().toISOString() }),
+      Gate: url => url === 'https://api.gateio.ws/api/v4/spot/tickers?currency_pair=BTRST_USDT' &&
+        ok([{ currency_pair: 'BTRST_USDT', last: String(usd) }])
+    };
+    for (const label of Object.keys(venues)) {
+      const app = createApp(url => venues[label](url) || down());
+      const out = await app.refreshAllPrices(['BTRST'], 'USD', { BTRST: 'crypto' });
+      near(out.BTRST, usd, 0.001, label + ' alone prices BTRST');
+      assert.deepEqual(Array.from(app.lastPriceSources.BTRST), [label]);
+    }
+    const app = createApp(down);
+    assert.deepEqual(Array.from(app.liveVenuesFor('BTRST')).sort(), Object.keys(venues).sort(), 'the verified BTRST venues');
+    const past = createApp(url => url.startsWith('https://api.exchange.coinbase.com/products/BTRST-USD/candles?') ? ok(
+      [[Date.UTC(2024, 2, 1) / 1000, 0.9, 0.98, 0.949, 0.936, 247028.13]]) : down());
+    assert.equal(await past.fetchHistoricalPrice('BTRST', '2024-03-01', 'USD', 'crypto'), 0.936, 'a past BTRST day is priced');
+  }
+
   clearInterval(keepAlive);
   completed = true;
   console.log('live price consensus checks passed');

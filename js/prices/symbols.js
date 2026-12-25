@@ -112,7 +112,8 @@ var SYMBOL_MAP = {
   ORCA: 'orca',
   PAXG: 'pax-gold',
   XAUT: 'tether-gold',
-  AMP: 'amp-token'
+  AMP: 'amp-token',
+  BTRST: 'braintrust'
 };
 
 // Migrated assets: ONE continuous asset under two tickers. Polygon swapped
