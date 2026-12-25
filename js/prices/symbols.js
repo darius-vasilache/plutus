@@ -114,7 +114,8 @@ var SYMBOL_MAP = {
   XAUT: 'tether-gold',
   AMP: 'amp-token',
   BTRST: 'braintrust',
-  BNT: 'bancor'
+  BNT: 'bancor',
+  MOBILE: 'helium-mobile'
 };
 
 // Migrated assets: ONE continuous asset under two tickers. Polygon swapped

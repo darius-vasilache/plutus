@@ -15,7 +15,9 @@
 // of 0.00001 USD, about 2% of its price, so it is left out there.
 // BTRST (Braintrust) and BNT (Bancor) were added the same day after the same
 // check. BNT is left out of Crypto.com (1.3% off) and of OKX and Gate (a few
-// hundred dollars a day, hours between trades).
+// hundred dollars a day, hours between trades). MOBILE (Helium Mobile) trades
+// on Solana pools only: Coinbase's retail rate still follows them (within 1%),
+// while its exchange market is delisted.
 
 var VENUE_TIMEOUT_MS = 8000;
 var VENUE_SNAPSHOT_TTL_MS = 20000;
@@ -27,7 +29,7 @@ var VENUE_SYMBOLS = {
   coinbase: 'BTC ETH SOL BNB XRP ADA DOGE AVAX LINK DOT LTC BCH XLM ATOM UNI NEAR ARB OP POL APT INJ SUI SEI TIA ' +
     'PEPE SHIB TON ICP FIL ETC HBAR VET RENDER FET STX MKR AAVE CRV LDO SAND MANA AXS CHZ ENJ BAT ZEC DASH XTZ ' +
     'EOS KSM ALGO THETA FTM KAVA RUNE WBTC RPL SNX COMP YFI SUSHI PYTH ONDO TAO CRO GRT IMX ENS LRC QNT CAKE EGLD ' +
-    'GALA APE JASMY HNT WIF BONK FLOKI RAY PENDLE ENA STRK ZK W BLUR ORCA PAXG DAI AMP BTRST BNT',
+    'GALA APE JASMY HNT WIF BONK FLOKI RAY PENDLE ENA STRK ZK W BLUR ORCA PAXG DAI AMP BTRST BNT MOBILE',
   // Coinbase Exchange products SYM-USD
   coinbaseExchange: 'BTC ETH SOL BNB XRP ADA DOGE AVAX LINK DOT LTC BCH XLM ATOM UNI NEAR ARB OP POL APT INJ SUI SEI ' +
     'TIA PEPE SHIB TON ICP FIL ETC HBAR VET RENDER FET STX AAVE CRV LDO SAND MANA AXS CHZ BAT ZEC DASH XTZ KSM ALGO ' +

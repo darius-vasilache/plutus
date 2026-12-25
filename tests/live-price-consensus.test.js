@@ -402,6 +402,32 @@ async function main() {
     assert.equal(await past.fetchHistoricalPrice('BNT', '2024-03-01', 'USD', 'crypto'), 0.78, 'a past BNT day is priced');
   }
 
+  // 18. MOBILE (Helium Mobile, 6 decimals): CoinGecko, DefiLlama and
+  //     Coinbase's retail rate; its delisted exchange market prices past days only.
+  {
+    const usd = 0.0000464;
+    const venues = {
+      Coinbase: url => url === 'https://api.coinbase.com/v2/exchange-rates?currency=USD' &&
+        ok({ data: { currency: 'USD', rates: { MOBILE: String(1 / usd) } } }),
+      CoinGecko: url => url.startsWith('https://api.coingecko.com/api/v3/simple/price?ids=helium-mobile,') &&
+        ok({ 'helium-mobile': { usd, last_updated_at: Math.floor(now() / 1000) } }),
+      DefiLlama: url => url.startsWith('https://coins.llama.fi/prices/current/coingecko:helium-mobile,') &&
+        ok({ coins: { 'coingecko:helium-mobile': { price: usd, timestamp: Math.floor(now() / 1000) } } })
+    };
+    for (const label of Object.keys(venues)) {
+      const app = createApp(url => venues[label](url) || down());
+      const out = await app.refreshAllPrices(['MOBILE'], 'USD', { MOBILE: 'crypto' });
+      near(out.MOBILE, usd, 0.001, label + ' alone prices MOBILE');
+      assert.deepEqual(Array.from(app.lastPriceSources.MOBILE), [label]);
+    }
+    const app = createApp(down);
+    assert.deepEqual(Array.from(app.liveVenuesFor('MOBILE')).sort(), Object.keys(venues).sort(), 'the verified MOBILE venues');
+    assert.equal(app.qtyEntryDecimals('MOBILE'), 6, 'MOBILE has 6 decimals on Solana');
+    const past = createApp(url => url.startsWith('https://api.exchange.coinbase.com/products/MOBILE-USD/candles?') ? ok(
+      [[Date.UTC(2024, 2, 1) / 1000, 0.003, 0.004, 0.0035, 0.0038, 1000]]) : down());
+    assert.equal(await past.fetchHistoricalPrice('MOBILE', '2024-03-01', 'USD', 'crypto'), 0.0038, 'a past MOBILE day is priced');
+  }
+
   clearInterval(keepAlive);
   completed = true;
   console.log('live price consensus checks passed');
