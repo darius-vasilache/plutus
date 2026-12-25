@@ -168,6 +168,43 @@ async function main() {
     assert.ok(after.length >= 39 && after.every(p => p.price === 1), 'the archive\'s days are untouched');
   }
 
+  // 9. Days without a trade keep the last known price until the next one, in
+  //    the chart and for a record; days before the first price stay unknown.
+  {
+    const start = Date.UTC(2026, 1, 1);
+    const end = Date.UTC(2026, 3, 1);
+    const quiet = new Set([20, 21, 22, 23, 24]);
+    const feed = broken => url => {
+      if (!url.startsWith('https://coins.llama.fi/chart/')) return missing();
+      if (broken) return Promise.resolve({ ok: false, status: 500 });
+      const q = new URL(url).searchParams;
+      const from = Number(q.get('start'));
+      const prices = [];
+      for (let i = 0; i < Number(q.get('span')); i++) if (!quiet.has(i)) prices.push({ timestamp: from + i * DAY, price: i < 20 ? 5 : 8 });
+      return ok({ coins: { 'coingecko:circuits-of-value': { prices } } });
+    };
+    const app = createApp(feed(false));
+    const series = await app.fetchNetWorthHistorySeries('COVAL', 'crypto', 'USD', start, end);
+    assert.equal(series.error || '', '', 'a quiet market is not an error');
+    const at = day => app.netWorthHistorySeriesPrice(series, start + day * DAY * 1000 + 86399000, 'USD');
+    for (const day of [19, 20, 22, 24]) assert.equal(await at(day), 5, 'day ' + day + ' keeps the last known price');
+    assert.equal(await at(25), 8, 'the next real price ends the flat line');
+
+    const down = await createApp(feed(true)).fetchNetWorthHistorySeries('COVAL', 'crypto', 'USD', start, end);
+    assert.equal(down.points.length, 0, 'an outage draws no flat line');
+    assert.ok(down.error, 'and is reported');
+  }
+  {
+    const close = closeOf('2026-04-05');
+    const list = prices => ok({ coins: { 'coingecko:circuits-of-value': { prices } } });
+    const day = async answer => createApp(url => url.includes('coins.llama.fi/chart/') ? answer() : url.includes('coins.llama.fi')
+      ? ok({ coins: {} }) : missing()).fetchHistoricalPrice('COVAL', '2026-04-05', 'USD', 'crypto');
+    assert.equal(await day(() => list([{ timestamp: close - 4 * DAY, price: 4 }, { timestamp: close - 3 * DAY, price: 5 }])), 5, 'the last day with a price');
+    assert.equal(await day(() => list([{ timestamp: close - 60 * DAY, price: 4 }])), null, 'too old stays unknown');
+    assert.equal(await day(() => list([{ timestamp: close + 2 * DAY, price: 4 }])), null, 'a later price is never used');
+    assert.equal(await day(() => list([])), null, 'nothing known stays unknown');
+  }
+
   clearInterval(keepAlive);
   completed = true;
   console.log('DefiLlama history checks passed');

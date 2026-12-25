@@ -46,7 +46,10 @@ function fetchHistoricalCryptoPrice(symbol, dateStr, vs) {
   function deepFallback() {
     return krakenFallback().then(function (kp) {
       if (isFinite(kp) && kp > 0) { histDiagClear(sym, dateStr.slice(0, 10), cur); return kp; }
-      return fetchStooqCryptoHistory(sym, dateStr, cur);
+      return fetchStooqCryptoHistory(sym, dateStr, cur).then(function (sp) {
+        if (isFinite(sp) && sp > 0) return sp;
+        return fetchLlamaLastPrice(sym, dateStr, cur);
+      });
     });
   }
   var day10 = dateStr.slice(0, 10);
@@ -186,6 +189,44 @@ function fetchLlamaHistory(sym, dateStr, vs) {
     else histDiagNote(s, day, c, 'DefiLlama unreachable');
     return null;
   });
+}
+
+// A day without a price at any source (owner rule): a barely traded coin keeps
+// the price of its last day that had one, until the next. Asked last, and only
+// a proper answer counts: it lists the daily prices up to the day wanted, that
+// day included, so a source that was merely out of reach before gives the real
+// price here, never a stale one. Older than LLAMA_CARRY_DAYS stays unknown.
+var LLAMA_CARRY_DAYS = 31;
+function fetchLlamaLastPrice(sym, dateStr, vs) {
+  var s = String(sym || '').trim().toUpperCase();
+  var c = String(vs || '').trim().toUpperCase();
+  var day = String(dateStr || '').slice(0, 10);
+  var key = llamaCoinKey(s);
+  if (!key || !isValidDateStr(day) || isFutureDateStr(day)) return Promise.resolve(null);
+  var close = Math.min(Date.parse(day + 'T23:59:59Z') / 1000, Math.floor(Date.now() / 1000));
+  if (!isFinite(close)) return Promise.resolve(null);
+  return histNetFetch('https://coins.llama.fi/chart/' + encodeURIComponent(key).replace('%3A', ':') +
+    '?end=' + close + '&span=' + LLAMA_CARRY_DAYS + '&period=1d&searchWidth=12h').then(function (res) {
+    if (!res.ok) throw new Error('llama-http-' + res.status);
+    return res.json();
+  }).then(function (data) {
+    var row = data && data.coins ? data.coins[key] : null;
+    var last = null;
+    ((row && Array.isArray(row.prices)) ? row.prices : []).forEach(function (q) {
+      var at = Number(q && q.timestamp);
+      var p = Number(q && q.price);
+      if (!isFinite(at) || !isFinite(p) || p <= 0) return;
+      if (at > close + LLAMA_MAX_DRIFT_S || at < close - LLAMA_CARRY_DAYS * 86400) return;
+      if (!last || at > last.at) last = { at: at, price: p };
+    });
+    if (!last) return null;
+    if (c === 'USD') { histDiagClear(s, day, c); return last.price; }
+    return fetchEcbRate(day, 'USD', c).then(function (r) {
+      var v = last.price * Number(r.rate);
+      if (isFinite(v) && v > 0) { histDiagClear(s, day, c); return v; }
+      return null;
+    }, function () { return null; });
+  }).then(null, function () { return null; });
 }
 
 // A later source for crypto history when the ones above fail or omit the fiat:
