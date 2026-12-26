@@ -239,6 +239,10 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   than they accept, on any date. A new guard on spending belongs there too.
 - Layout is fixed, content is fluid: boxes never resize with values —
   truncate, fit, or reserve space instead (hero panel is the reference).
+- Record card head: the buttons float in the corner and the pills wrap around
+  them (`.trade-head`, `css/records.css`), so they can't overlap at any width
+  or text size. Never pin the buttons with `position: absolute` or measure the
+  pills in script.
 - `main` must never create a stacking context (`position: relative` only,
   no `z-index`): the fixed mobile bottom-sheet menus (`.filter-panel`) must
   paint above the footer and the FAB.

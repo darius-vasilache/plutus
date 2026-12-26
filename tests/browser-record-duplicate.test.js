@@ -7,8 +7,8 @@
 // changes. A transaction ID on both records asks first, every time; an
 // oversell is refused; the attachment is shared by content. Lightning channel
 // and routing records are copied as new events, old cash buys as income: every
-// card has the button. On phones the four buttons stay on one line, clear of
-// the pills. Network blocked; all figures are invented.
+// card has the button. At every width the buttons stay on one line inside the
+// card, clear of the pills. Network blocked; all figures are invented.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -306,20 +306,27 @@ const state = JSON.stringify({
   }
   for (const k of ['buy', 'sell', 'income', 'transfer', 'transfer:open', 'transfer:splice-in', 'transfer:close', 'expense:fee', 'income:node']) assert.ok(cardTypes.has(k), 'not shown: ' + k);
 
-  // --- Phones: one line of four equal buttons, inside the card, no overlap ---
-  for (const width of [320, 360, 375, 390, 414]) {
+  // --- Every width: one line of buttons inside the card, a clear gap between
+  // them and every pill, no sideways scroll. The text size must not matter
+  // either, and nothing may need a script to measure it: the page is only
+  // resized, never painted again. ---
+  await openAccount('btc');
+  await page.evaluate(() => document.fonts.ready);
+  const widths = [721, 768, 820, 900, 1023, 1024, 1100, 1280];
+  for (let w = 320; w <= 440; w += 5) widths.push(w);
+  for (const scale of [100, 130]) for (const width of widths.concat(393, 412, 414, 560, 720)) {
     await page.setViewportSize({ width, height: 800 });
-    await openAccount('btc');
-    await page.waitForTimeout(200);
-    const bad = await page.evaluate(() => {
+    const bad = await page.evaluate(({ scale, phone }) => {
+      document.documentElement.style.fontSize = scale === 100 ? '' : scale + '%';
+      const size = 1.875 * parseFloat(getComputedStyle(document.documentElement).fontSize);
       const out = [];
       document.querySelectorAll('.trade-block').forEach(card => {
         const id = card.getAttribute('data-trade');
         const cr = card.getBoundingClientRect();
-        const btns = Array.from(card.querySelectorAll('.trade-actions button')).map(b => b.getBoundingClientRect());
-        if (btns.length !== 4) out.push(id + ': ' + btns.length + ' buttons');
+        const btns = Array.from(card.querySelectorAll('.trade-actions button')).map(b => b.getBoundingClientRect()).filter(b => b.width);
+        if (btns.length !== (phone ? 4 : 3)) out.push(id + ': ' + btns.length + ' buttons');
         btns.forEach((b, i) => {
-          if (Math.abs(b.top - btns[0].top) > 1 || Math.abs(b.width - 32) > 1 || b.right > cr.right || (i && b.left < btns[i - 1].right - 0.5)) out.push(id + ': button ' + i);
+          if (Math.abs(b.top - btns[0].top) > 1 || (phone && Math.abs(b.width - size) > 1) || b.right > cr.right - 4 || (i && b.left < btns[i - 1].right - 0.5)) out.push(id + ': button ' + i);
         });
         const when = card.querySelector('.trade-when');
         if (when.scrollWidth > when.clientWidth) out.push(id + ': date cut');
@@ -329,15 +336,20 @@ const state = JSON.stringify({
         if (!card.classList.contains('is-swap') && side.top > when.getBoundingClientRect().bottom && num.top > side.bottom) out.push(id + ': # on an extra row');
         card.querySelectorAll('.trade-when, .side, .trade-id, .trade-now, .trade-pair, .trade-dup, .trade-what').forEach(p => {
           const r = p.getBoundingClientRect();
-          if (r.width && btns.some(b => r.left < b.right - 0.5 && r.right > b.left + 0.5 && r.top < b.bottom - 0.5 && r.bottom > b.top + 0.5)) out.push(id + ': ' + p.className + ' under the buttons');
+          if (r.right > cr.right - 4) out.push(id + ': ' + p.className + ' outside the card');
+          if (r.width && btns.some(b => r.left < b.right + 4 && r.right > b.left - 4 && r.top < b.bottom - 0.5 && r.bottom > b.top + 0.5)) out.push(id + ': ' + p.className + ' touches the buttons');
         });
       });
       if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
+      // The common case stays compact: at 390px every type fits beside the date.
+      if (scale === 100 && innerWidth === 390) document.querySelectorAll('.trade-block').forEach(card => {
+        if (card.querySelector('.side').getBoundingClientRect().top > card.querySelector('.trade-when').getBoundingClientRect().bottom) out.push(card.querySelector('.side').textContent + ' below the date');
+      });
       return out;
-    });
+    }, { scale, phone: width <= 720 });
     await page.evaluate(() => document.querySelector('.trade-block').scrollIntoView());
-    await shot('phone-' + width);
-    assert.deepEqual(bad, [], 'phone ' + width);
+    if (scale === 100) await shot('width-' + width);
+    assert.deepEqual(bad, [], width + 'px, text ' + scale + '%');
   }
 
   assert.deepEqual(errors, []);

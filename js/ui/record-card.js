@@ -57,20 +57,63 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
   grip.title = 'Drag to reorder (same date only)';
   grip.setAttribute('aria-hidden', 'true');
   box.appendChild(grip);
+  // Selection checkbox (mirrors account selection): right of the buttons, on
+  // phones in front of the date. Floated too, so it comes first.
+  if (tradeSelectionMode) {
+    var cbx = document.createElement('input');
+    cbx.type = 'checkbox';
+    cbx.className = 'card-check';
+    cbx.setAttribute('data-select-check', t.id);
+    cbx.checked = !!selectedTrades[t.id];
+    cbx.setAttribute('aria-label', 'Select ' + String(t.symbol || '') + ' ' + fmtDateDmy(t.date || ''));
+    cbx.addEventListener('click', function (e) { if (e && e.stopPropagation) e.stopPropagation(); });
+    cbx.addEventListener('change', function () { toggleTradeSelect(t.id); });
+    if (cbx.checked) box.classList.add('selected');
+    head.appendChild(cbx);
+  }
+  // Card buttons (▾ ✎ ⧉ 🗑, the ▾ on phones only): floated to the head's
+  // top-right corner (css/records.css), so they come before the pills that
+  // wrap around them.
+  var actions = document.createElement('span');
+  actions.className = 'trade-actions';
+  var more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'quiet trade-more';
+  more.setAttribute('aria-expanded', 'false');
+  more.setAttribute('aria-label', 'Show all record details');
+  more.title = 'Show all details';
+  var caret = document.createElement('span');
+  caret.className = 'trade-caret';
+  caret.setAttribute('aria-hidden', 'true');
+  caret.textContent = '▾';
+  more.appendChild(caret);
+  more.addEventListener('click', function () {
+    if (!isMobileView()) return;
+    setTradeCardOpen(box, !(box.classList && box.classList.contains('is-open')));
+  });
+  actions.appendChild(more);
+  var edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'quiet trade-edit';
+  edit.textContent = '✎';
+  edit.setAttribute('data-edit', t.id || '');
+  edit.setAttribute('aria-label', 'Edit record ' + String(t.symbol || '') + ' ' + fmtDateDmy(t.date || ''));
+  edit.addEventListener('click', function () { openEditTrade(edit.getAttribute('data-edit')); });
+  actions.appendChild(edit);
+  actions.appendChild(duplicateTradeButton(t));
+  var del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'quiet danger trade-del';
+  del.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
+  del.setAttribute('data-del', t.id || '');
+  del.setAttribute('aria-label', 'Delete trade ' + String(t.symbol || '') + ' ' + fmtDateDmy(t.date || ''));
+  del.addEventListener('click', function () { deleteTrade(del.getAttribute('data-del')); });
+  actions.appendChild(del);
+  head.appendChild(actions);
   var when = document.createElement('span');
   when.className = 'trade-when muted';
   when.textContent = fmtDateDmy(t.date || '');
   head.appendChild(when);
-  // Record ids matter for FIFO lot linkage, so the pill only shows in FIFO
-  // mode — Average cards stay clean. On swaps the type/pair pills sit right
-  // after the date (DOM order below), with the FIFO id following the pair.
-  if (fifoCtx && !isSwap) {
-    var rid = document.createElement('span');
-    rid.className = 'trade-id';
-    rid.textContent = tradeDisplayId(t);
-    rid.title = 'Record ' + tradeDisplayId(t);
-    head.appendChild(rid);
-  }
   head.appendChild(side);
   if (isSwap && swap) {
     var pairTxt = swapPairText(swap);
@@ -82,12 +125,25 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
       head.appendChild(pairPill);
     }
   }
-  if (fifoCtx && isSwap) {
-    var ridSwap = document.createElement('span');
-    ridSwap.className = 'trade-id';
-    ridSwap.textContent = tradeDisplayId(t);
-    ridSwap.title = 'Record ' + tradeDisplayId(t);
-    head.appendChild(ridSwap);
+  // Duplicate tx ID (js/data/tx-duplicates.js): the pill shows while the
+  // warning is on; an ignored group only keeps the quiet Tx-row marker.
+  var dupState = null;
+  try {
+    var dupLegs = (isSwap && swap && swap.sell && swap.buy) ? [swap.sell.id, swap.buy.id] : [t.id];
+    dupState = txidDupCardState(dupLegs);
+  } catch (e) { dupState = null; }
+  if (dupState && dupState.open) {
+    head.appendChild(txidDupPill(dupState));
+    try { box.classList.add('has-dup-tx'); } catch (e) { /* ignore */ }
+  }
+  // Record ids matter for FIFO lot linkage, so the pill only shows in FIFO
+  // mode — Average cards stay clean.
+  if (fifoCtx) {
+    var rid = document.createElement('span');
+    rid.className = 'trade-id';
+    rid.textContent = tradeDisplayId(t);
+    rid.title = 'Record ' + tradeDisplayId(t);
+    head.appendChild(rid);
   }
   // "Now worth" fun-fact pill: qty × live price in the current main, with the
   // P&L percent vs the record's own historic cost. Buys read as held
@@ -112,17 +168,6 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
       nowPill.setAttribute('aria-label', nowTxt);
       head.appendChild(nowPill);
     }
-  }
-  // Duplicate tx ID (js/data/tx-duplicates.js): the pill shows while the
-  // warning is on; an ignored group only keeps the quiet Tx-row marker.
-  var dupState = null;
-  try {
-    var dupLegs = (isSwap && swap && swap.sell && swap.buy) ? [swap.sell.id, swap.buy.id] : [t.id];
-    dupState = txidDupCardState(dupLegs);
-  } catch (e) { dupState = null; }
-  if (dupState && dupState.open) {
-    head.appendChild(txidDupPill(dupState));
-    try { box.classList.add('has-dup-tx'); } catch (e) { /* ignore */ }
   }
   var whatTxt = '';
   if (t.type === 'transfer' && accountNameById) {
@@ -184,60 +229,6 @@ function tradeBlock(t, main, accountNameById, kind, fifoCtx, swapInfo, viewScope
       }
     });
     head.appendChild(what);
-  }
-  // Phone action cluster (▾ ✎ ⧉ 🗑): the wrapper keeps them together when
-  // they wrap to the next line, so the ▾ can sit immediately left of ✎ without
-  // ever leaving a lone trash behind. Desktop ignores the wrapper box
-  // (display:contents) and hides the ▾, so its head layout is untouched.
-  var actions = document.createElement('span');
-  actions.className = 'trade-actions';
-  var more = document.createElement('button');
-  more.type = 'button';
-  more.className = 'quiet trade-more';
-  more.setAttribute('aria-expanded', 'false');
-  more.setAttribute('aria-label', 'Show all record details');
-  more.title = 'Show all details';
-  var caret = document.createElement('span');
-  caret.className = 'trade-caret';
-  caret.setAttribute('aria-hidden', 'true');
-  caret.textContent = '▾';
-  more.appendChild(caret);
-  more.addEventListener('click', function () {
-    if (!isMobileView()) return;
-    setTradeCardOpen(box, !(box.classList && box.classList.contains('is-open')));
-  });
-  actions.appendChild(more);
-  var edit = document.createElement('button');
-  edit.type = 'button';
-  edit.className = 'quiet trade-edit';
-  edit.textContent = '✎';
-  edit.setAttribute('data-edit', t.id || '');
-  edit.setAttribute('aria-label', 'Edit record ' + String(t.symbol || '') + ' ' + fmtDateDmy(t.date || ''));
-  edit.addEventListener('click', function () { openEditTrade(edit.getAttribute('data-edit')); });
-  actions.appendChild(edit);
-  actions.appendChild(duplicateTradeButton(t));
-  var del = document.createElement('button');
-  del.type = 'button';
-  del.className = 'quiet danger trade-del';
-  del.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
-  del.setAttribute('data-del', t.id || '');
-  del.setAttribute('aria-label', 'Delete trade ' + String(t.symbol || '') + ' ' + fmtDateDmy(t.date || ''));
-  del.addEventListener('click', function () { deleteTrade(del.getAttribute('data-del')); });
-  actions.appendChild(del);
-  head.appendChild(actions);
-  // Selection checkbox (mirrors account selection) — it rides at the end of
-  // the head row so the card's own layout stays intact.
-  if (tradeSelectionMode) {
-    var cbx = document.createElement('input');
-    cbx.type = 'checkbox';
-    cbx.className = 'card-check';
-    cbx.setAttribute('data-select-check', t.id);
-    cbx.checked = !!selectedTrades[t.id];
-    cbx.setAttribute('aria-label', 'Select ' + String(t.symbol || '') + ' ' + fmtDateDmy(t.date || ''));
-    cbx.addEventListener('click', function (e) { if (e && e.stopPropagation) e.stopPropagation(); });
-    cbx.addEventListener('change', function () { toggleTradeSelect(t.id); });
-    if (cbx.checked) box.classList.add('selected');
-    head.appendChild(cbx);
   }
   box.appendChild(head);
   // Phone tap rules for the whole card surface: a collapsed card is one big

@@ -74,11 +74,12 @@ p.muted.ledger-warn { margin: 0.5rem 0 0; }
 
 /* Selection checkbox for trade blocks (same chip as the account cards) */
 .trade-block .card-check {
+  float: right;
   width: 1.4rem;
   height: 1.4rem;
   min-height: 0;
   flex-shrink: 0;
-  margin: 0;
+  margin: calc((var(--head-row) - 1.4rem) / 2) 0 0 0.8rem;
   padding: 0;
   accent-color: var(--accent);
   cursor: pointer;
@@ -189,7 +190,25 @@ p.muted.ledger-warn { margin: 0.5rem 0 0; }
   0%, 100% { box-shadow: none; }
   20%, 60% { box-shadow: 0 0 0 2px var(--accent-line); }
 }
-.trade-head { display: flex; align-items: center; gap: 0.8rem; padding-bottom: 0.2rem; }
+/* Card head: the buttons float in the top-right corner and the pills are
+   inline boxes, so the browser itself wraps them around the buttons. A pill
+   can never sit under a button or push one out of the card, whatever the
+   width, the font size or the text; there is nothing to measure. --head-row is
+   both the button height and the line height: every pill is centred on its
+   row, and row two already runs the full card width. font-size: 0 centres the
+   inline boxes exactly; every child sets its own size. */
+.trade-head { --head-row: 2.5rem; --head-gap: 0.8rem; line-height: var(--head-row); font-size: 0; padding-bottom: 0.2rem; }
+.trade-head > .side, .trade-head > .trade-when, .trade-head > .trade-id, .trade-head > .trade-pair,
+.trade-head > .trade-now, .trade-head > .trade-dup {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  margin: 0 var(--head-gap) 0 0;
+  line-height: 1.05rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .side {
   font-size: 0.7rem;
@@ -226,8 +245,8 @@ p.muted.ledger-warn { margin: 0.5rem 0 0; }
    reads as a continuation of the text ("A → B… ⓘ"), never on a line of its
    own. The text is the only part that may shrink — the badge keeps its size
    and the text gives up room instead. */
-.trade-what { font-weight: 600; letter-spacing: -0.01em; display: flex; align-items: baseline; }
-.trade-what-text { flex: 0 1 auto; }
+.trade-what { font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; line-height: 1.55; display: inline-flex; vertical-align: middle; align-items: baseline; max-width: 100%; margin-right: var(--head-gap); }
+.trade-what-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trade-what .info-dot { flex: 0 0 auto; }
 /* Record id pill: same geometry as the action pills, deliberately quieter
    (smaller, muted outline) so date + type stay primary. */
@@ -291,7 +310,7 @@ p.muted.ledger-warn { margin: 0.5rem 0 0; }
 /* Trade facts share equal-width columns, so a long value never pushes its
    neighbours around. Values trim in their own cells and open in a popup. */
 .trade-block { display: flex; flex-wrap: wrap; column-gap: 1.25rem; }
-.trade-head { flex: 1 1 100%; }
+.trade-head { flex: 1 1 100%; min-width: 0; }
 .trade-block .stat-row {
   display: flex;
   flex: 1 1 0;
@@ -418,11 +437,10 @@ p.muted.ledger-warn { margin: 0.5rem 0 0; }
 }
 .trade-facts { display: flex; flex-wrap: nowrap; justify-content: flex-start; align-items: stretch; gap: 0 1.25rem; min-width: 0; flex: 1 1 100%; max-width: 100%; overflow: hidden; }
 
-.trade-del { margin-left: 0.25rem; padding: 0.45rem 0.7rem; min-height: 2.5rem; font-size: 1.05rem; line-height: 1; }
-/* Phone action cluster (▾ ✎ ⧉ 🗑): the wrapper only exists so they wrap to
-   the next line together. Desktop keeps its head layout byte-for-byte — the
-   wrapper has no box there (display:contents) and the ▾ stays hidden. */
-.trade-actions { display: contents; }
+.trade-del { padding: 0.45rem 0.7rem; font-size: 1.05rem; line-height: 1; }
+/* Card buttons (▾ ✎ ⧉ 🗑, the ▾ on phones only): see .trade-head. */
+.trade-actions { float: right; display: flex; align-items: center; gap: 0.25rem; height: var(--head-row); }
+.trade-actions button { min-height: var(--head-row); }
 .trade-more { display: none; }
 
 /* Duplicate tx ID warning (js/ui/tx-duplicates.js): amber pill in the head
