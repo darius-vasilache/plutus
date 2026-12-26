@@ -1143,16 +1143,18 @@ function buildNetWorthHistory(st, main, range, onProgress, currentSnapshot, sign
 
   return Promise.all(workers).then(function () {
     function needsSeries(symbol) { return (neededBySymbol[symbol] || []).length > 0; }
+    // Incomplete means a value is missing. A source that failed while the
+    // others still covered every value is only a silent note (below).
     var incomplete = names.some(function (symbol) {
-      return needsSeries(symbol) &&
-        (!seriesBySymbol[symbol] || !seriesBySymbol[symbol].points.length || !!seriesBySymbol[symbol].error);
+      return needsSeries(symbol) && (!seriesBySymbol[symbol] || !seriesBySymbol[symbol].points.length);
     });
     var missingSymbols = {};
+    var failedSources = [];
     names.forEach(function (symbol) {
-      if (needsSeries(symbol) &&
-          (!seriesBySymbol[symbol] || !seriesBySymbol[symbol].points.length || seriesBySymbol[symbol].error)) {
-        missingSymbols[symbol] = true;
-      }
+      if (!needsSeries(symbol)) return;
+      var series = seriesBySymbol[symbol];
+      if (!series || !series.points.length) missingSymbols[symbol] = true;
+      else if (series.error) failedSources.push(symbol + ' (' + series.error + ')');
     });
     var points = [];
     var batchSize = 1;
@@ -1232,6 +1234,12 @@ function buildNetWorthHistory(st, main, range, onProgress, currentSnapshot, sign
         };
       }
       var missing = Object.keys(missingSymbols);
+      if (!incomplete && failedSources.length && !(typeof isCurrent === 'function' && !isCurrent())) {
+        try {
+          notifySilent('history-sources', 'Some history sources failed. The chart is complete without them.',
+            { title: 'Historical chart data', lines: failedSources });
+        } catch (e) { /* the note never breaks the chart */ }
+      }
       return {
         points: points,
         incomplete: incomplete,
