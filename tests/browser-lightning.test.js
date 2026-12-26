@@ -307,6 +307,44 @@ const TX = 'ab'.repeat(32);
   await page.click('button[aria-label="Restore Full wallet"]');
   await claim(arch.full, '0.0005');
   assert.deepEqual([await claims('btc'), await claims(arch.full)], [paid + 1, 1]);
+
+  // The same on a wallet whose channels are all closed: nothing dated after
+  // the last close, but the on-chain account can take the claim.
+  const shut = await page.evaluate(() => {
+    const st = loadState();
+    const must = (r) => { if (r.error) throw new Error(r.error); return r; };
+    // An account of its own: from Hot wallet it would join a wallet still in use.
+    st.accounts.push({ id: 'spare', name: 'Spare', ticker: 'BTC', kind: 'crypto', createdAt: '2026-01-01T00:00:00.000Z' });
+    st.trades.push({ id: 'sp', type: 'buy', accountId: 'spare', symbol: 'BTC', qty: 0.01, total: 600, currency: 'EUR', date: '2026-01-05', fee: 0, feeCurrency: 'EUR', note: '', fxLock: { pair: 'EUR/EUR', rate: 1, source: '1:1', interpolated: false }, createdAt: '2026-01-01T00:00:00.000Z' });
+    const o = must(lightningOpenChannel(st, { parentId: 'spare', funder: 'self', date: '2026-01-12', amountSats: '100000', onchainFeeSats: '0', fundingTxid: '9'.repeat(64), fundingVout: '0', peer: 'Shut peer' }));
+    must(lightningCloseChannel(st, { channelId: o.channelId, date: '2026-01-20', kind: 'coop', by: 'self', leavesSats: '100000', arrivesSats: '99000', destId: 'spare' }));
+    const w = accountById(st, o.walletId), at = '2026-01-15T10:00:00.000Z';
+    const rep = (id, more) => Object.assign({ id, amount: 0.001, reportedAt: at, enteredAt: at }, more);
+    w.stakeRewards = [{ id: 'sr', name: 'Old reward', assetKind: 'crypto', assetTicker: 'BTC', createdAt: at, balanceSnapshots: [rep('s1')] },
+      { id: 'sl', name: 'Old loan', assetKind: 'crypto', assetTicker: 'BTC', createdAt: at, lent: true, pledge: [{ accountId: w.id, quantity: 0.002 }], balanceSnapshots: [rep('s2', { total: 0.003, pledged: 0.002 })] }];
+    saveState(st);
+    return { id: w.id, status: lightningWalletStatus(w, null, st) };
+  });
+  assert.equal(shut.status, 'closed');
+  await go('/account/' + shut.id);
+  await page.evaluate(() => document.querySelectorAll('.debt-positions-details').forEach(d => { d.open = true; }));
+  const asItWas = await page.evaluate(() => localStorage.getItem('inoculens.v2'));
+  for (const [button, form] of [['Claim Old reward', 'stake-claim'], ['Record a repayment of Old loan', 'lending-settle'], ['Write off Old loan', 'lending-settle']]) {
+    await page.click('button[aria-label="' + button + '"]');
+    await page.click('#' + form + '-save');
+    await page.waitForFunction((f) => document.getElementById(f + '-error').textContent.includes('after its last channel closed'), form);
+    assert.equal(await page.evaluate(() => localStorage.getItem('inoculens.v2')), asItWas, button + ' on a closed wallet: nothing is stored');
+    await page.evaluate((f) => closeDialog(f + '-dialog'), form);
+  }
+  await claim('btc', '0.0005');
+  assert.deepEqual([await claims('btc'), await claims(shut.id)], [paid + 2, 0]);
+  // Out of the way of the deletion checks below.
+  await page.evaluate((id) => {
+    const st = loadState();
+    st.accounts = st.accounts.filter(a => a.id !== id && a.id !== 'spare');
+    st.trades = st.trades.filter(t => ![id, 'spare'].some(x => transferInvolvesAccount(t, x)));
+    saveState(st);
+  }, shut.id);
   await go('/account/' + arch.used);
   await page.click('button[aria-label="Restore Used wallet"]');
   assert.deepEqual(await entry(), { add: '+ Add,+ Position,+ Ledger', panels: 2, dock: 1, note: [], cards: 2 }, 'restored: the buttons are back at once');
