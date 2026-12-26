@@ -531,10 +531,10 @@ function renderAccountDetail(st, id) {
   tTitle.className = 'section-title';
   tTitle.textContent = 'Trades';
   tHead.appendChild(tTitle);
-  // An archived Lightning wallet offers no new records (nor does the dock,
-  // syncTradeFab): one line says how to get them back.
+  // An archived Lightning wallet offers nothing to add (nor does the dock,
+  // syncTradeFab): one line says how to get that back.
   var archivedNote = null;
-  if (lightningWalletStatus(acc) === 'archived') {
+  if (isArchivedLightningWallet(acc)) {
     archivedNote = document.createElement('p');
     archivedNote.className = 'muted archived-note';
     archivedNote.textContent = 'Archived. Restore it to add new records.';
@@ -575,7 +575,7 @@ function renderAccountDetail(st, id) {
     // Bootstrap: standalone asset accounts with nothing labeled yet get
     // their + Ledger here (filter … + Ledger … + Record); once the Ledgers
     // section exists it owns the button instead.
-    if (!isCashAccD && !mainOf && !members.length && !assetLedgersShown) {
+    if (!archivedNote && !isCashAccD && !mainOf && !members.length && !assetLedgersShown) {
       var showBoot = false;
       try { showBoot = assetLedgersOn(st); } catch (e) { showBoot = false; }
       if (showBoot) {

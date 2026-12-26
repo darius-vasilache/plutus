@@ -192,7 +192,7 @@ function syncTradeFab() {
     id = null;
   }
   var acc = id ? accountById(st, id) : null;
-  var inAccount = !!acc && lightningWalletStatus(acc) !== 'archived';
+  var inAccount = !!acc && !isArchivedLightningWallet(acc);
   var hasAccts = Array.isArray(st.accounts) && st.accounts.length > 0;
   var hasTrades = Array.isArray(st.trades) && st.trades.length > 0;
   var fab = document.getElementById('fab-trade');

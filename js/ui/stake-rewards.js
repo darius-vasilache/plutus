@@ -864,7 +864,7 @@ function stakeRewardButton(className, text, label, onClick) {
 // follow the summary equation: + Pending income, − Liabilities.
 function buildStakeRewardsSection(st, account, members, host, sheet) {
   var scope = [account].concat(members || []);
-  var canAdd = stakeRewardsAllowedOn(account);
+  var canAdd = stakeRewardsAllowedOn(account) && !isArchivedLightningWallet(account);
   var totalCount = scope.reduce(function (count, owner) { return count + accountStakeRewards(owner).length; }, 0);
   if (!canAdd && !totalCount) return null;
   var section = document.createElement('div');
