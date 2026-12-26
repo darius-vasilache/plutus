@@ -444,17 +444,6 @@ function syncInfoDots() {
         if (labOverflow && !dot) wireLabelFull(lab);
       }
     }
-    // Trade what-pills (.trade-what) trim their own text box; the ⓘ dot is
-    // a child of the pill, right after the text.
-    var whats = document.querySelectorAll('.trade-what[data-info-cond]');
-    for (i = 0; i < whats.length; i++) {
-      var w = whats[i];
-      var wt = w.querySelector('.trade-what-text');
-      dot = w.querySelector('.info-dot');
-      var trimmed = isTrimmed(wt || w);
-      if (dot) dot.style.display = trimmed ? 'inline' : 'none';
-      try { w.style.cursor = trimmed ? 'pointer' : ''; } catch (e) { /* ignore */ }
-    }
     // Label-less wired values (home account figures, the hero total) carry
     // no ⓘ badge — the number itself is the tap target. Only the hand
     // cursor follows the truncation truth.

@@ -21,10 +21,6 @@
   font-weight: 400;
 }
 
-.trade-edit { padding: 0.45rem 0.7rem; font-size: 1rem; line-height: 1; }
-.trade-copy { padding: 0.45rem 0.7rem; line-height: 1; }
-.trade-edit:hover, .trade-copy:hover { color: var(--accent); border-color: var(--accent-line); }
-
 /* ————— Account detail meta (label / note, inside the header box) ————— */
 .detail-meta-block {
   flex: 1 1 100%;

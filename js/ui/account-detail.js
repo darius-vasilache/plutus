@@ -742,8 +742,13 @@ function renderAccountDetail(st, id) {
       var fifoCtx = (method === 'fifo')
         ? { links: fifoLinks, byId: tradeById, main: main, go: gotoTrade }
         : null;
+      // Records reorder within their own day: the grip only shows on a card
+      // that has another one of that day to trade places with.
+      var perDay = dict();
+      sortedTrades.forEach(function (x) { perDay[x.date] = (perDay[x.date] || 0) + 1; });
       for (var ti = tradeStart; ti < tradeEnd; ti++) {
         var tb = tradeBlock(sortedTrades[ti], main, nameById, accKind, fifoCtx, swapInfo, scopeIds);
+        if (perDay[sortedTrades[ti].date] > 1) tb.classList.add('can-reorder');
         if (frag) frag.appendChild(tb);
         else listHost.appendChild(tb);
       }
