@@ -600,7 +600,12 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
         }
         var chunk = chunks[index];
         // One point per UTC day, at its close.
-        var firstClose = Math.floor(chunk.start / 86400) * 86400 + 86399;
+        var firstDay = Math.floor(chunk.start / 86400);
+        // The range may start on days without a trade: the first request also
+        // looks LLAMA_CARRY_DAYS back for the price those days carry.
+        var lead = index === 0 ? LLAMA_CARRY_DAYS : 0;
+        var before = null;
+        var firstClose = (firstDay - lead) * 86400 + 86399;
         var span = Math.max(1, Math.ceil((chunk.end - firstClose) / 86400) + 1);
         report('DefiLlama', index, chunks.length, chunk);
         return fetchWithTimeout(histNetFetch, 'https://coins.llama.fi/chart/' + encodeURIComponent(key).replace('%3A', ':') +
@@ -614,10 +619,16 @@ function fetchNetWorthHistorySeries(symbol, kind, main, start, end, onProgress) 
             var price = Number(quote && quote.price);
             // A close recorded just after midnight belongs to the day before.
             var day = Math.round((at / 1000 - 86399) / 86400);
-            if (!isFinite(at) || !isFinite(price) || price <= 0 || have[day]) return;
+            if (!isFinite(at) || !isFinite(price) || price <= 0) return;
+            if (day < firstDay) {
+              if (!before || at > before.at) before = { at: at, price: price, currency: 'USD' };
+              return;
+            }
+            if (have[day]) return;
             have[day] = true;
             points.push({ at: at, price: price, currency: 'USD' });
           });
+          if (before && !have[firstDay]) points.push(before);
           report('DefiLlama', index + 1, chunks.length, chunk);
         }).then(null, function (error) {
           report('DefiLlama', index, chunks.length, chunk, 'download-error', error, 1);
