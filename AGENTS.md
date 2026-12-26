@@ -247,6 +247,10 @@ there makes Netlify redeploy automatically (see Repositories and branches).
   label/value list where nothing is cut, then Edit, Duplicate and Delete. The
   head never changes when a card opens. New data goes into the facts, not the
   head. Layout is CSS only: never measure the head in script.
+- Phones: every control answers a thumb (about 40px; at least 36px tall).
+  `css/touch-targets.css`, loaded last, makes a control bigger where there is
+  room and otherwise only grows its tap area (`::after`).
+  `tests/browser-touch-targets.test.js` measures what a finger really hits.
 - `main` must never create a stacking context (`position: relative` only,
   no `z-index`): the fixed mobile bottom-sheet menus (`.filter-panel`) must
   paint above the footer and the FAB.
