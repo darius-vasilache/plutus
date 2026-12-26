@@ -617,6 +617,9 @@ function buildStakeRewardClaimDialog() {
         if (built.error) { fail(built.error); return; }
         var recordIssue = validateTrade(built.trade, 1e18);
         if (recordIssue) { fail('The income record is invalid: ' + recordIssue + '.'); return; }
+        // An archived or closed Lightning wallet takes no later record.
+        var lnIssue = lightningDraftError(state, built.trade, null);
+        if (lnIssue) { fail(lnIssue); return; }
         var nextSnapshots = reward.balanceSnapshots.concat([built.snapshot]);
         if (!isValidStakeReward(Object.assign({}, reward, { balanceSnapshots: nextSnapshots }), owner, state.accounts)) {
           fail('The payment could not be recorded. Check the amount and time.');

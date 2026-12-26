@@ -243,7 +243,8 @@ const TX = 'ab'.repeat(32);
     const full = lightningCreateWallet(st, 'btc', 'Full wallet', true);
     const rep = (id) => ({ id, amount: 0.001, reportedAt: '2026-01-12T10:00:00.000Z', enteredAt: '2026-01-12T10:00:00.000Z' });
     full.debtPositions = [{ id: 'fd', name: 'Old debt', createdAt: '2026-01-12T10:00:00.000Z', collateral: [], balanceSnapshots: [rep('fs')] }];
-    full.stakeRewards = [{ id: 'fr', name: 'Old reward', assetKind: 'crypto', assetTicker: 'BTC', createdAt: '2026-01-12T10:00:00.000Z', balanceSnapshots: [rep('rs')] }];
+    full.stakeRewards = [{ id: 'fr', name: 'Old reward', assetKind: 'crypto', assetTicker: 'BTC', createdAt: '2026-01-12T10:00:00.000Z', balanceSnapshots: [rep('rs')] },
+      { id: 'fl', name: 'Old loan', assetKind: 'crypto', assetTicker: 'BTC', createdAt: '2026-01-12T10:00:00.000Z', lent: true, pledge: [{ accountId: full.id, quantity: 0.002 }], balanceSnapshots: [Object.assign(rep('ls'), { total: 0.003, pledged: 0.002 })] }];
     st.trades.push(move('fin', '2026-01-10', 'btc', full.id), { id: 'fx', type: 'expense', symbol: 'BTC', qty: 0.001, total: 0, currency: 'EUR', fee: 0, feeCurrency: 'EUR', note: '', date: '2026-01-11', accountId: full.id, ledger: '6000', ledgerLabel: 'Coffee', fxLock, createdAt: '2026-01-01T00:00:00.000Z' });
     for (const w of [used, empty, full]) { const r = lightningArchiveWallet(st, w.id, '2026-01-20'); if (r.error) throw new Error(r.error); }
     saveState(st);
@@ -277,6 +278,36 @@ const TX = 'ab'.repeat(32);
   assert.equal(await formError(), 'Used wallet has a record on 25/01/2026, after it was archived on 20/01/2026. Restore the wallet to add newer records.');
   assert.equal((await stored()).trades.length, before);
   await page.evaluate(() => closeDialog('trade-dialog'));
+  // Claims, repayments and write-offs write records too: the same refusal, and
+  // neither the record nor the entry's own balance is touched.
+  await go('/account/' + arch.full);
+  await page.evaluate(() => document.querySelectorAll('.debt-positions-details').forEach(d => { d.open = true; }));
+  const untouched = await page.evaluate(() => localStorage.getItem('inoculens.v2'));
+  for (const [button, form] of [['Claim Old reward', 'stake-claim'], ['Record a repayment of Old loan', 'lending-settle'], ['Write off Old loan', 'lending-settle']]) {
+    await page.click('button[aria-label="' + button + '"]');
+    await page.click('#' + form + '-save');
+    await page.waitForFunction((f) => document.getElementById(f + '-error').textContent.includes('after it was archived on 20/01/2026. Restore the wallet'), form);
+    assert.equal(await page.evaluate(() => localStorage.getItem('inoculens.v2')), untouched, button + ': nothing is stored');
+    await page.evaluate((f) => closeDialog(f + '-dialog'), form);
+  }
+  // Paid into the on-chain account instead, half of it goes through; the rest
+  // lands in the wallet once it is restored.
+  const claims = (id) => page.evaluate((id) => loadState().trades.filter(t => t.accountId === id && t.type === 'income').length, id);
+  const claim = async (into, amount) => {
+    await page.evaluate(() => document.querySelectorAll('.debt-positions-details').forEach(d => { d.open = true; }));
+    await page.click('button[aria-label="Claim Old reward"]');
+    await page.selectOption('#stake-claim-target', into);
+    await page.fill('#stake-claim-amount', amount);
+    await page.click('#stake-claim-save');
+    await page.waitForFunction(() => !document.getElementById('stake-claim-dialog').open);
+  };
+  const paid = await claims('btc');
+  await claim('btc', '0.0005');
+  assert.deepEqual([await claims('btc'), await claims(arch.full)], [paid + 1, 0]);
+  await page.click('button[aria-label="Restore Full wallet"]');
+  await claim(arch.full, '0.0005');
+  assert.deepEqual([await claims('btc'), await claims(arch.full)], [paid + 1, 1]);
+  await go('/account/' + arch.used);
   await page.click('button[aria-label="Restore Used wallet"]');
   assert.deepEqual(await entry(), { add: '+ Add,+ Position,+ Ledger', panels: 2, dock: 1, note: [], cards: 2 }, 'restored: the buttons are back at once');
   await page.setViewportSize({ width: 1100, height: 1400 });
