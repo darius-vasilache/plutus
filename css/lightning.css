@@ -34,13 +34,14 @@
 .ln-chip.is-open { color: var(--green); border-color: var(--green-line, var(--border)); }
 .ln-chip.is-closing { color: var(--amber, #b8860b); }
 .ln-chip.is-closed { opacity: 0.75; }
-.ln-channel-card .debt-position-top, .ln-wallet-card .debt-position-top { flex-wrap: wrap; }
+/* Tags follow the name; a channel's actions take the far end by themselves. */
+.ln-channel-card .debt-position-top, .ln-wallet-card .debt-position-top { flex-wrap: wrap; justify-content: flex-start; column-gap: 0.5rem; }
+.debt-position-top > .ln-chip { margin-left: 0; }
 .ln-channel-actions { margin-left: auto; }
 @media (max-width: 520px) {
   .ln-section { padding: 0.55rem 0.8rem 0.35rem; }
   .ln-split { gap: 0.3rem 0.9rem; }
 }
-@media (max-width: 720px) { .debt-position-top > .ln-chip { margin-left: 0; } }
 .acct-ln-indicator { color: var(--amber); border-color: var(--amber-line); background: var(--amber-bg); }
 
 /* The Lightning channel record: its panel replaces the record form's fields

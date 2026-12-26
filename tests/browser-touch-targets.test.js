@@ -31,7 +31,7 @@ const acc = (id, name, ticker, kind, more) => Object.assign({ id, name, ticker, 
 const snap = (id, amount, day, more) => Object.assign({ id, amount, reportedAt: day + 'T10:00:00.000Z', enteredAt: day + 'T10:00:00.000Z' }, more);
 const state = JSON.stringify({
   settings: { mainCurrency: 'EUR', costMethod: 'fifo', dateFormat: 'YYYY-MM-DD' },
-  accounts: [acc('btc', 'BTC main', 'BTC', 'crypto'), acc('cash', 'Bank', 'EUR', 'cash'),
+  accounts: [acc('btc', 'BTC main', 'BTC', 'crypto'), acc('cold', 'Cold storage with a long name', 'BTC', 'crypto'), acc('kids', 'Kids savings', 'BTC', 'crypto'), acc('cash', 'Bank', 'EUR', 'cash'),
     acc('eth', 'ETH staking wallet', 'ETH', 'crypto', {
       debtPositions: [{ id: 'd1', name: 'Aave variable borrow position', createdAt: at, collateral: [{ accountId: 'btc', quantity: 0.1 }],
         balanceSnapshots: [snap('ds1', 1, '2025-05-01'), snap('ds2', 1.123456789012, '2025-06-01', { note: 'After the rate went up' })] }],
@@ -42,6 +42,8 @@ const state = JSON.stringify({
   trades: [
     rec({ id: 'b1', type: 'buy', symbol: 'BTC', qty: 1, total: 20000, date: '2025-04-10', accountId: 'btc', txid: 'a1'.repeat(32) }),
     rec({ id: 's1', type: 'sell', symbol: 'BTC', qty: 0.1, total: 3000, date: '2025-04-12', accountId: 'btc' }),
+    rec({ id: 'b2', type: 'buy', symbol: 'BTC', qty: 0.5, total: 10000, date: '2025-04-10', accountId: 'cold' }),
+    rec({ id: 'b3', type: 'buy', symbol: 'BTC', qty: 0.5, total: 10000, date: '2025-04-10', accountId: 'kids' }),
     rec({ id: 'e1', type: 'buy', symbol: 'ETH', qty: 10, total: 20000, date: '2025-04-11', accountId: 'eth' }),
     rec({ id: 'c1', type: 'income', symbol: 'EUR', qty: 1000, total: 1000, date: '2025-04-15', accountId: 'cash' })
   ],
@@ -154,7 +156,7 @@ function measure() {
     await dialog('repayment', () => openLendingSettleDialog('eth', 'r2', 'repay'));
     await dialog('write-off', () => openLendingSettleDialog('eth', 'r2', 'writeoff'));
 
-    // --- Lightning: open, spliced and force-closed channels, and the forms ---
+    // --- Lightning: an open and a closed channel, and the forms ---
     const ln = await page.evaluate(() => {
       const st = loadState();
       const must = (r) => { if (r.error) throw new Error(r.error); return r; };
@@ -173,6 +175,58 @@ function measure() {
     for (const action of ['open', 'splice', 'close', 'node']) {
       await dialog('channel form, ' + action, ([w, ch, a]) => openChannelForm('btc', { action: a, walletId: w, channelId: a === 'open' ? undefined : ch }), [ln.wallet, ln.ch, action]);
     }
+
+    // --- Lightning: a channel three accounts share (one only backs it), force
+    // closes before and after their funds unlock, custodial wallets ---
+    const more = await page.evaluate(() => {
+      const st = loadState();
+      const must = (r) => { if (r.error) throw new Error(r.error); return r; };
+      const open = (o) => must(lightningOpenChannel(st, Object.assign({ parentId: 'btc', funder: 'self', date: '2025-08-01', node: 'home', fundingVout: '0' }, o)));
+      const shared = open({ peer: 'A shared peer with a long name', fundingTxid: '3'.repeat(64), note: 'Opened together for the shop, to be closed next year',
+        lines: [{ accountId: 'btc', amountSats: '600000', feeSats: '1500' }, { accountId: 'cold', amountSats: '400000' }, { accountId: 'kids', amountSats: '100000' }] });
+      const share = (parent) => st.accounts.find(a => a.lightning && a.lightning.parentId === parent).id;
+      // Cold storage spends from its share, so its wallet is a card of its own; Kids only backs the channel.
+      st.trades.push({ id: 'lx', type: 'expense', symbol: 'BTC', qty: 0.0001, total: 0, currency: 'EUR', fee: 0, feeCurrency: 'EUR', note: 'Coffee', date: '2025-08-03', accountId: share('cold'), fxLock: { pair: 'EUR/EUR', rate: 1, source: '1:1', interpolated: false }, createdAt: '2025-01-01T00:00:00.000Z' });
+      const w = shared.walletId;
+      const locked = open({ peer: 'Locked peer', fundingTxid: '4'.repeat(64), amountSats: '300000', onchainFeeSats: '300', walletId: w });
+      must(lightningCloseChannel(st, { channelId: locked.channelId, date: '2025-08-10', kind: 'force', by: 'peer', availableAt: '2099-01-01', leavesSats: '300000', arrivesSats: '298000', destId: 'btc' }));
+      const free = open({ peer: 'Unlocked peer', fundingTxid: '5'.repeat(64), amountSats: '200000', onchainFeeSats: '300', walletId: w });
+      must(lightningCloseChannel(st, { channelId: free.channelId, date: '2025-08-10', kind: 'force', by: 'self', availableAt: '2025-08-20', leavesSats: '200000', arrivesSats: '197500', destId: 'btc' }));
+      const cust = must(lightningCreateWallet(st, 'btc', 'Phone wallet with a long name', true));
+      st.trades.push({ id: 'cd', type: 'transfer', symbol: 'BTC', qty: 0.002, networkFee: 0.00001, total: 0, currency: 'EUR', fee: 0, feeCurrency: 'EUR', note: '', date: '2025-08-05', accountId: 'btc', outputs: [{ toAccountId: cust.id, qty: 0.00199 }], fxLock: { pair: 'EUR/EUR', rate: 1, source: '1:1', interpolated: false }, createdAt: '2025-01-01T00:00:00.000Z' });
+      const empty = must(lightningCreateWallet(st, 'btc', 'Empty wallet', true));
+      const gone = must(lightningCreateWallet(st, 'btc', 'Old wallet', true));
+      must(lightningArchiveWallet(st, gone.id, '2025-08-09'));
+      saveState(st);
+      return { host: w, cold: share('cold'), kids: share('kids'), cust: cust.id, empty: empty.id, gone: gone.id, shared: shared.channelId, locked: locked.channelId };
+    });
+    const texts = (sel) => page.$$eval(sel, els => els.map(e => e.textContent).join(' | '));
+    await open('/account/btc');
+    await page.waitForSelector('.ln-wallet-card');
+    assert.match(await texts('.ln-locked'), /unlock on 2099-01-01/, 'the time-locked funds are named');
+    assert.match(await texts('.ln-wallet-card'), /Custodial.*Archived/, 'custodial and archived wallets are shown');
+    await check('Lightning section, everything');
+    await open('/account/' + more.host);
+    await page.waitForSelector('.ln-channel-card');
+    assert.match(await texts('.ln-channel-card'), /Shared/);
+    assert.match(await texts('.ln-channel-card'), /Closing.*force-closed by the peer · 298,000 sats coming back.*Funds unlock on 2099-01-01/);
+    assert.match(await texts('.ln-channel-card'), /force-closed by you · 197,500 sats came back/);
+    await check('shared and force-closed channels');
+    await open('/account/' + more.cold);
+    await page.waitForSelector('.ln-share');
+    await check('a share in another account');
+    await open('/account/kids');
+    await page.waitForSelector('.ln-backing');
+    await check('an account that only backs a channel');
+    for (const k of ['cust', 'empty', 'gone']) {
+      await open('/account/' + more[k]);
+      await page.waitForSelector('.ln-wallet-note');
+      await check('custodial wallet, ' + k);
+    }
+    await dialog('close a shared channel', (ch) => openChannelForm('btc', { action: 'close', channelId: ch }), more.shared);
+    await dialog('splice a shared channel', (ch) => openChannelForm('btc', { action: 'splice', channelId: ch }), more.shared);
+    await dialog('edit a shared open', (ch) => openChannelForm('btc', { edit: { action: 'open', channelId: ch } }), more.shared);
+    await dialog('edit a force close', (ch) => openChannelForm('btc', { edit: { action: 'close', channelId: ch } }), more.locked);
     await page.close();
   }
   assert.deepEqual(errors, []);
