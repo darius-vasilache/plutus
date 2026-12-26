@@ -231,6 +231,47 @@ const TX = 'ab'.repeat(32);
   assert.deepEqual(cards.sort(), ['btc', 'cold', 'eth'], 'wallets never get a home card');
   assert.match(await page.textContent('#accounts .account-card[data-account="btc"]'), /Lightning · 1/);
 
+  // --- Archived wallets: no way to start a new record, one line instead; the
+  // records stay, and Restore brings the buttons back ---
+  const arch = await page.evaluate(() => {
+    const st = loadState();
+    const fxLock = { pair: 'EUR/EUR', rate: 1, source: '1:1', interpolated: false };
+    const used = lightningCreateWallet(st, 'btc', 'Used wallet', true), empty = lightningCreateWallet(st, 'btc', 'Empty wallet', true);
+    const move = (id, date, from, to) => ({ id, type: 'transfer', symbol: 'BTC', qty: 0.001, networkFee: 0, total: 0, currency: 'EUR', fee: 0, feeCurrency: 'EUR', note: '', date, accountId: from, outputs: [{ toAccountId: to, qty: 0.001 }], fxLock, createdAt: '2026-01-01T00:00:00.000Z' });
+    st.trades.push(move('ain', '2026-01-10', 'btc', used.id), move('aout', '2026-01-11', used.id, 'btc'));
+    for (const w of [used, empty]) { const r = lightningArchiveWallet(st, w.id, '2026-01-20'); if (r.error) throw new Error(r.error); }
+    saveState(st);
+    return { used: used.id, empty: empty.id };
+  });
+  const entry = () => page.evaluate(() => {
+    const seen = (q) => Array.from(document.querySelectorAll(q)).filter(e => e.getClientRects().length).map(e => e.textContent.trim());
+    return { add: seen('#account-detail button').filter(t => t === '+ Record').length, dock: seen('#fab-trade').length, note: seen('.archived-note'), cards: seen('.trade-block').length };
+  });
+  const line = ['Archived. Restore it to add new records.'];
+  for (const width of [1100, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await go('/account/' + arch.used);
+    assert.deepEqual(await entry(), { add: 0, dock: 0, note: line, cards: 2 }, 'archived, with records, ' + width);
+    await go('/account/' + arch.empty);
+    assert.deepEqual(await entry(), { add: 0, dock: 0, note: line, cards: 0 }, 'archived, empty, ' + width);
+    await go('/account/btc');
+    assert.deepEqual((await entry()).note, [], 'other accounts are untouched');
+    assert.equal((await entry()).add + (await entry()).dock, 1, 'and keep their one button, ' + width);
+  }
+  // A copy of an old record is still refused once its date is past the archive.
+  await go('/account/' + arch.used);
+  const before = (await stored()).trades.length;
+  await page.evaluate(() => openDuplicateTrade('ain'));
+  await setv('t-date', '2026-01-25');
+  await save();
+  assert.match(await formError(), /Used wallet/, 'the form names the archived wallet');
+  assert.equal((await stored()).trades.length, before);
+  await page.evaluate(() => closeDialog('trade-dialog'));
+  await page.click('button[aria-label="Restore Used wallet"]');
+  assert.deepEqual(await entry(), { add: 0, dock: 1, note: [], cards: 2 }, 'restored: the button is back at once');
+  await page.setViewportSize({ width: 1100, height: 1400 });
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('.t-add')).some(e => e.getClientRects().length));
+
   // --- Deleting the account takes its wallet and channel records ---
   await page.evaluate(() => { window.confirmAction = () => Promise.resolve(true); });
   // Cold storage holds the channel's close: it cannot go alone.

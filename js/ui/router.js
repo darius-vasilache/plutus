@@ -170,6 +170,7 @@ function route() {
 }
 
 // Trade entry lives inside accounts only; first-run onboarding keeps its own CTA.
+// An archived Lightning wallet takes no new records until it is restored.
 function syncTradeFab() {
   var st = null;
   try {
@@ -190,7 +191,8 @@ function syncTradeFab() {
   } catch (e) {
     id = null;
   }
-  var inAccount = !!id && !!accountById(st, id);
+  var acc = id ? accountById(st, id) : null;
+  var inAccount = !!acc && lightningWalletStatus(acc) !== 'archived';
   var hasAccts = Array.isArray(st.accounts) && st.accounts.length > 0;
   var hasTrades = Array.isArray(st.trades) && st.trades.length > 0;
   var fab = document.getElementById('fab-trade');
